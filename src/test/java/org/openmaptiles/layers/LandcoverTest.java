@@ -99,8 +99,8 @@ class LandcoverTest extends AbstractLayerTest {
 
   @Test
   void testOsmLandcover() {
-    // Imaginarium: only the parks the app reads (Imaginarium.LANDCOVER_KEPT); the woods, the grass, the sand it has from
-    // ESA WorldCover.
+    // Imaginarium: only what it keeps (Imaginarium.LANDCOVER_KEPT: the parks, and what ESA WorldCover does not tell from
+    // the land about it, sand among it); the woods, the meadows, the rock the app has from WorldCover.
     assertFeatures(13, List.of(Map.of(
       "_layer", "landcover",
       "subclass", "park",
