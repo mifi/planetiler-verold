@@ -721,6 +721,23 @@ class ImaginariumTest extends AbstractLayerTest {
     )), process(polygonFeature(Map.of("barrier", "hedge", "area", "yes"))));
   }
 
+  /** Solar panels are the area they cover, but not where a building is tagged as one, nor as a node. */
+  @Test
+  void testSolarPanels() {
+    var solar = Map.<String, Object>of("power", "generator", "generator:source", "solar");
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "structure",
+      "_type", "polygon",
+      "_minzoom", 14,
+      "class", "power",
+      "subclass", "generator"
+    )), process(closedWayFeature(solar)));
+    assertFeatures(14, List.of(Map.of("_layer", "building")),
+      process(polygonFeature(with(solar, "building", "yes"))));
+    assertFeatures(14, List.of(Map.of("_layer", "poi", "_type", "point")),
+      process(polygonFeature(Map.of("power", "generator", "generator:source", "wind"))));
+  }
+
   @Test
   void testNotLined() {
     assertFeatures(14, List.of(), process(lineFeature(Map.of("power", "minor_line"))));

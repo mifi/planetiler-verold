@@ -325,6 +325,13 @@ public final class Imaginarium {
     new Standing("power", Set.of("line"), List.of("voltage")),
     new Standing("natural", Set.of("tree_row", "cliff"), List.of()));
 
+  /**
+   * The things mapped as the areas they cover, in the structure layer at the near zoom too: solar panels, on a roof or
+   * on the ground (a wind turbine is a point, see STANDING).
+   */
+  public static final List<Standing> COVERING = List.of(
+    new Standing("power", Set.of("generator"), Map.of("generator:source", "solar"), List.of()));
+
   /** The one of a list a feature is, the first; none where it is none of them. */
   public static Standing standing(List<Standing> standing, SourceFeature source) {
     for (var each : standing) {

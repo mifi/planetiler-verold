@@ -204,8 +204,9 @@ class OpenMapTilesTest {
         switch (feature.layer()) {
           case "landcover" -> assertTrue(Imaginarium.LANDCOVER_KEPT.contains(tags.get("subclass")), feature::toString);
           case "structure" -> {
-            assertTrue(Imaginarium.LINED.stream().anyMatch(lined -> lined.key().equals(tags.get("class")) &&
-              lined.values().contains(tags.get("subclass"))), feature::toString);
+            assertTrue(Stream.concat(Imaginarium.LINED.stream(), Imaginarium.COVERING.stream())
+              .anyMatch(each -> each.key().equals(tags.get("class")) && each.values().contains(tags.get("subclass"))),
+              feature::toString);
             standing.merge((String) tags.get("subclass"), 1, Integer::sum);
           }
           case "housenumber" -> assertTrue(tags.isEmpty(), feature::toString);
