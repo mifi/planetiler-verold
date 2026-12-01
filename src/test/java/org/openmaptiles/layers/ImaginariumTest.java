@@ -506,7 +506,7 @@ class ImaginariumTest extends AbstractLayerTest {
   }
 
   @Test
-  void testWrittenWithoutWhatNothingReads() throws GeometryException {
+  void testWrittenWithoutWhatNothingReads() {
     var line = rectangle(0, 1);
     var point = com.onthegomap.planetiler.TestUtils.newPoint(1, 1);
     // A way keeps its id (a tunnel's way, which the tunnel index names) and the fields read or to be read.
@@ -531,19 +531,11 @@ class ImaginariumTest extends AbstractLayerTest {
     assertEquals(List.of(feature("poi", 0, point, Map.of("class", "cafe", "subclass", "cafe", "level", 2L)),
       feature("poi", 0, point, Map.of("class", "fuel", "subclass", "fuel", "name", "Circle K Majorstuen"))),
       Imaginarium.trimmed("poi", List.of(cafe, fuel)));
-    // A house number's point alone; water without its `id`; a stream without its names; the rest without their ids.
+    // A house number's point alone; water without its id; a stream without its names; the rest without their ids.
     assertEquals(List.of(feature("housenumber", 0, point, Map.of())),
       Imaginarium.trimmed("housenumber", List.of(feature("housenumber", 51, point, Map.of("housenumber", "7")))));
-    var inside = rectangle(1, 2);
-    assertEquals(List.of(feature("water", 0, inside, Map.of("class", "lake"))),
-      Imaginarium.trimmed("water", List.of(feature("water", 52, inside, Map.of("class", "lake", "id", 5L)))));
-    // But its own where it reaches its tile's edge, for the next tile's share of it; the sea has none.
-    for (var across : List.of(rectangle(-4, 2), rectangle(0, 2), rectangle(250, 260), rectangle(-4, 260))) {
-      assertEquals(List.of(feature("water", 52, across, Map.of("class", "lake"))),
-        Imaginarium.trimmed("water", List.of(feature("water", 52, across, Map.of("class", "lake", "id", 5L)))));
-      assertEquals(List.of(feature("water", 0, across, Map.of("class", "ocean"))),
-        Imaginarium.trimmed("water", List.of(feature("water", 52, across, Map.of("class", "ocean")))));
-    }
+    assertEquals(List.of(feature("water", 0, line, Map.of("class", "lake"))),
+      Imaginarium.trimmed("water", List.of(feature("water", 52, line, Map.of("class", "lake", "id", 5L)))));
     assertEquals(List.of(feature("waterway", 0, line, Map.of("class", "stream"))),
       Imaginarium.trimmed("waterway", List.of(feature("waterway", 52, line, Map.of("class", "stream", "name",
         "Akerselva", "name:en", "Aker river", "name_de", "Aker")))));

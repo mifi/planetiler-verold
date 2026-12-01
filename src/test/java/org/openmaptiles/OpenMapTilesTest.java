@@ -12,7 +12,6 @@ import com.onthegomap.planetiler.TestUtils;
 import com.onthegomap.planetiler.VectorTile;
 import com.onthegomap.planetiler.archive.Tile;
 import com.onthegomap.planetiler.config.Arguments;
-import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.geo.TileCoord;
 import com.onthegomap.planetiler.mbtiles.Mbtiles;
 import com.onthegomap.planetiler.reader.FileFormatException;
@@ -185,9 +184,8 @@ class OpenMapTilesTest {
   }
 
   @Test
-  void testWrittenWithoutWhatNothingReads() throws IOException, GeometryException {
-    // Imaginarium: ids only on buildings' outlines and parts, on transportation and on water reaching its tile's edge but
-    // the sea, landcover only what is kept, a poi's
+  void testWrittenWithoutWhatNothingReads() throws IOException {
+    // Imaginarium: ids only on buildings' outlines and parts and on transportation, landcover only what is kept, a poi's
     // name only a fuel station's, no house numbers' text; and what stands, as points in poi and lines in structure.
     Map<String, Integer> standing = new java.util.HashMap<>();
     for (var tile : TestUtils.getTiles(mbtiles)) {
@@ -195,11 +193,6 @@ class OpenMapTilesTest {
         var tags = feature.tags();
         boolean ids = "transportation".equals(feature.layer()) ||
           ("building".equals(feature.layer()) && !tags.containsKey("entrance"));
-        if ("water".equals(feature.layer())) {
-          var bounds = feature.geometry().decode().getEnvelopeInternal();
-          ids = !"ocean".equals(tags.get("class")) &&
-            (bounds.getMinX() <= 0 || bounds.getMinY() <= 0 || bounds.getMaxX() >= 256 || bounds.getMaxY() >= 256);
-        }
         assertTrue(ids ? feature.id() != 0 : feature.id() == 0, feature::toString);
         switch (feature.layer()) {
           case "landcover" -> assertTrue(Imaginarium.LANDCOVER_KEPT.contains(tags.get("subclass")), feature::toString);
