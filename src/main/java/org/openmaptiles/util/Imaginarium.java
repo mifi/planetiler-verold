@@ -178,11 +178,26 @@ public final class Imaginarium {
   }
 
   /**
-   * The layers whose features keep their own ids, which the app reads: a building's (outlines and parts; a part names
-   * its outline's, `parent`) and a transportation way's (a tunnel's way, which the tunnel index names). An entrance, a
-   * point of the building layer, keeps none: nothing reads it.
+   * Whether a feature keeps its own id: a building's (outlines and parts; a part names its outline's, `parent`), but
+   * not an entrance's, a point of that layer nothing reads; a transportation way's (a tunnel's way, which the tunnel
+   * index names); and a lake's or a river's that reaches its tile's edge, so that its share in the next tile is known
+   * for the same water's. One wholly in its tile is that one feature, and the sea, of water polygons with no
+   * OpenStreetMap id (its water's `id`), has none.
    */
-  private static final Set<String> WITH_IDS = Set.of("building", "transportation");
+  private static boolean idKept(String layer, VectorTile.Feature item) throws GeometryException {
+    return switch (layer) {
+      case "building" -> item.geometry().geomType() != GeometryType.POINT;
+      case "transportation" -> true;
+      case "water" -> item.tags().containsKey("id") && reachesEdge(item);
+      default -> false;
+    };
+  }
+
+  /** Whether a feature reaches its tile's edge or past it. */
+  private static boolean reachesEdge(VectorTile.Feature item) throws GeometryException {
+    var bounds = item.geometry().decode().getEnvelopeInternal();
+    return bounds.getMinX() <= 0 || bounds.getMinY() <= 0 || bounds.getMaxX() >= 256 || bounds.getMaxY() >= 256;
+  }
 
   /** The fields of each layer nothing in the app reads, beside the names (see {@link #unread}). */
   private static final Map<String, Set<String>> UNREAD = Map.of(
@@ -212,14 +227,13 @@ public final class Imaginarium {
 
   /**
    * What a tile's layer is written with: each feature without what nothing reads (see {@link #unread}), and without its
-   * own id but where the app reads it (see WITH_IDS).
+   * own id but where it says something (see {@link #idKept}).
    */
-  public static List<VectorTile.Feature> trimmed(String layer, List<VectorTile.Feature> items) {
-    boolean ids = WITH_IDS.contains(layer);
+  public static List<VectorTile.Feature> trimmed(String layer, List<VectorTile.Feature> items)
+    throws GeometryException {
     List<VectorTile.Feature> trimmed = new ArrayList<>(items.size());
     for (var item : items) {
-      boolean idKept = item.id() == VectorTile.NO_FEATURE_ID ||
-        (ids && !("building".equals(layer) && item.geometry().geomType() == GeometryType.POINT));
+      boolean idKept = item.id() == VectorTile.NO_FEATURE_ID || idKept(layer, item);
       boolean unread = false;
       for (var key : item.tags().keySet()) {
         unread |= unread(layer, key, item.tags());
