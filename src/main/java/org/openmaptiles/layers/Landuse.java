@@ -123,9 +123,11 @@ public class Landuse implements
       var feature = features.polygon(LAYER_NAME).setBufferPixels(BUFFER_SIZE)
         .setAttr(Fields.CLASS, clazz)
         .setMinZoom(Z6_CLASSES.contains(clazz) ? 6 : 9);
-      // Imaginarium: which sport a pitch is marked out for, as tagged.
+      // Imaginarium: which sport a pitch is marked out for and what it is laid with, as tagged.
       if ("pitch".equals(clazz)) {
-        feature.setAttrWithMinzoom("sport", nullIfEmpty(element.source().getString("sport")), Imaginarium.NEAR_ZOOM);
+        feature
+          .setAttrWithMinzoom("sport", nullIfEmpty(element.source().getString("sport")), Imaginarium.NEAR_ZOOM)
+          .setAttrWithMinzoom("surface", nullIfEmpty(element.source().getString("surface")), Imaginarium.NEAR_ZOOM);
       }
       if (FieldValues.CLASS_RESIDENTIAL.equals(clazz)) {
         feature

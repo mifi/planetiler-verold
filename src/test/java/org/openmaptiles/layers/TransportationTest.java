@@ -2096,6 +2096,16 @@ class TransportationTest extends AbstractLayerTest {
       "highway", "pedestrian",
       "foot", "yes"
     ))));
+    // Imaginarium: what it is paved with, as tagged
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "transportation",
+      "subclass", "pedestrian",
+      "surface:osm", "paving_stones",
+      "_type", "polygon"
+    )), process(polygonFeature(Map.of(
+      "highway", "pedestrian",
+      "surface", "paving_stones"
+    ))));
     assertFeatures(14, List.of(circularPath), process(closedWayFeature(Map.of(
       "highway", "pedestrian",
       "foot", "yes"

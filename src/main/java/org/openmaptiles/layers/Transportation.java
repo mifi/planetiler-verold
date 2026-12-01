@@ -760,6 +760,10 @@ public class Transportation implements
           .setSortKey(element.zOrder())
           .setMinZoom(13);
         Imaginarium.tagged(feature, element.source(), List.of());
+        // Imaginarium: what a pedestrian area is paved with, as tagged (a road's `surface` is the reduced one).
+        if ("pedestrian".equals(element.highway())) {
+          Imaginarium.taggedRenamed(feature, element.source(), List.of("surface"));
+        }
       }
     }
   }

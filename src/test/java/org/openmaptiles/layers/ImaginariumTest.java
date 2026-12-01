@@ -686,8 +686,13 @@ class ImaginariumTest extends AbstractLayerTest {
     assertFeatures(14, List.of(Map.of(
       "_layer", "landuse",
       "class", "pitch",
-      "sport", "soccer"
-    ), Map.of("_layer", "poi")), process(polygonFeature(Map.of("leisure", "pitch", "sport", "soccer"))));
+      "sport", "soccer",
+      "surface", "artificial_turf"
+    ), Map.of("_layer", "poi")), process(polygonFeature(Map.of(
+      "leisure", "pitch",
+      "sport", "soccer",
+      "surface", "artificial_turf"
+    ))));
   }
 
   @ParameterizedTest
