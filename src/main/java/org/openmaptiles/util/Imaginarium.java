@@ -312,6 +312,23 @@ public final class Imaginarium {
     new Standing("natural", Set.of("tree_row", "cliff"), List.of()));
 
   /**
+   * Whether one of LINED drawn as an area alone is as thick as that: a hedge, a wall, a retaining wall or a cliff, but
+   * not a fence or a guard rail, which have no thickness and are drawn round what they enclose. Nor a wall that is the
+   * ground it encloses (a churchyard, a meadow, a pitch, by its `landuse`, `leisure` or `amenity`); a hedge is one all
+   * the same, a flowerbed's or a garden's being the hedge itself.
+   */
+  public static boolean coversGround(SourceFeature source) {
+    return source.hasTag("barrier", "hedge") || source.hasTag("natural", "cliff") ||
+      (source.hasTag("barrier", "wall", "retaining_wall") && !source.hasTag("landuse") && !source.hasTag("leisure") &&
+        !source.hasTag("amenity"));
+  }
+
+  /** Whether a feature is a building or a part of one, which the building layer has. */
+  public static boolean isBuilding(SourceFeature source) {
+    return source.hasTag("building") || source.hasTag("building:part");
+  }
+
+  /**
    * The things mapped as the areas they cover, in the structure layer at the near zoom too: solar panels, on a roof or
    * on the ground (a wind turbine is a point, see STANDING).
    */

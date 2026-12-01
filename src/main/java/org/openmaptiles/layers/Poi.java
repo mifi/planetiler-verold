@@ -341,8 +341,7 @@ public class Poi implements
    */
   @Override
   public void processAllOsm(SourceFeature feature, FeatureCollector features) {
-    boolean area = feature.canBePolygon() && !feature.hasTag("building") &&
-      !feature.hasTag("building:part") && !feature.hasTag("highway");
+    boolean area = feature.canBePolygon() && !Imaginarium.isBuilding(feature) && !feature.hasTag("highway");
     var standing = feature.isPoint() || area ? Imaginarium.standing(Imaginarium.STANDING, feature) : null;
     if (standing != null) {
       Imaginarium.stands(standing, feature,

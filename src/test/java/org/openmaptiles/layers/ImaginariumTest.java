@@ -713,6 +713,55 @@ class ImaginariumTest extends AbstractLayerTest {
     )), process(polygonFeature(Map.of("barrier", "hedge", "area", "yes"))));
   }
 
+  /** Only what is thick is an area, and not a building or what a wall is round. */
+  @ParameterizedTest
+  @CsvSource({"barrier, hedge", "barrier, wall", "barrier, retaining_wall", "natural, cliff"})
+  void testThickArea(String key, String value) {
+    assertEquals(1, structuresOf(Map.of(key, value, "area", "yes")).size());
+    assertEquals(0, structuresOf(Map.of(key, value, "building", "yes")).size());
+    assertEquals(0, structuresOf(Map.of(key, value, "building:part", "yes")).size());
+  }
+
+  @Test
+  void testThinArea() {
+    assertEquals(0, structuresOf(Map.of("barrier", "fence", "area", "yes")).size());
+    assertEquals(0, structuresOf(Map.of("barrier", "guard_rail", "area", "yes")).size());
+    assertEquals(0, structuresOf(Map.of("natural", "tree_row", "area", "yes")).size());
+    // But what is drawn round, a fence round a school or a building's wall, is a line as ever.
+    assertEquals(List.of("line"), structuresOf(closedWayFeature(Map.of("barrier", "fence", "amenity", "school"))));
+    assertEquals(List.of("line"), structuresOf(closedWayFeature(Map.of("barrier", "wall", "landuse", "cemetery"))));
+  }
+
+  /**
+   * A wall that is the ground it is round is no wall so thick; a flowerbed's hedge is a hedge, and a dam's wall a wall.
+   */
+  @Test
+  void testWallRoundGround() {
+    for (var ground : List.of(Map.entry("landuse", "cemetery"), Map.entry("leisure", "pitch"),
+      Map.entry("amenity", "grave_yard"))) {
+      for (var wall : List.of("wall", "retaining_wall")) {
+        assertEquals(0, structuresOf(Map.of("barrier", wall, ground.getKey(), ground.getValue())).size());
+      }
+      assertEquals(1, structuresOf(Map.of("barrier", "hedge", ground.getKey(), ground.getValue())).size());
+    }
+    assertEquals(1, structuresOf(Map.of("barrier", "hedge", "natural", "scrub")).size());
+    assertEquals(1, structuresOf(Map.of("barrier", "wall", "waterway", "dam")).size());
+  }
+
+  private List<String> structuresOf(Map<String, Object> areaTags) {
+    return structuresOf(polygonFeature(areaTags));
+  }
+
+  private List<String> structuresOf(com.onthegomap.planetiler.reader.SourceFeature source) {
+    List<String> made = new ArrayList<>();
+    process(source).forEach(feature -> {
+      if ("structure".equals(feature.getLayer())) {
+        made.add(feature.isPolygon() ? "polygon" : "line");
+      }
+    });
+    return made;
+  }
+
   /** Solar panels are the area they cover, but not where a building is tagged as one, nor as a node. */
   @Test
   void testSolarPanels() {
