@@ -548,6 +548,11 @@ class ImaginariumTest extends AbstractLayerTest {
     "C19, null",
     "19th century, null",
     "9999, null",
+    "345 BC, null",
+    "~1200 BCE, null",
+    "500 b.c., null",
+    "-0345, null",
+    "1890-1900, 1890",
     "'', null",
   }, nullValues = "null")
   void testYearOf(String tagged, Long expected) {

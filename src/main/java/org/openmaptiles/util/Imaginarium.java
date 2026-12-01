@@ -365,11 +365,13 @@ public final class Imaginarium {
     return value == Math.rint(value) && Math.abs(value) < 1e15 ? (Number) (long) value : (Number) value;
   }
 
-  private static final Pattern YEAR = Pattern.compile("(?<!\\d)(\\d{3,4})(?!\\d)");
+  private static final Pattern YEAR =
+    Pattern.compile("(?<!\\d|^-)(\\d{3,4})(?!\\d|\\s*B\\.?C)", Pattern.CASE_INSENSITIVE);
 
   /**
    * The year a date says, the first number of three or four digits in it (`1923`, `1923-05-01`, `~1920`, `1920s`,
-   * `before 1900`), or none where it has none or it is after 2100 (`19th century`, `C19`).
+   * `before 1900`), or none where it has none (`19th century`, `C19`), or it is before Christ (`345 BC`, `-0345`) or
+   * after 2100.
    */
   public static Long yearOf(Object value) {
     if (value == null) {
