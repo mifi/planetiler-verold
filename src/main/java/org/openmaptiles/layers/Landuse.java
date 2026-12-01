@@ -140,14 +140,15 @@ public class Landuse implements
     }
   }
 
-  /** Imaginarium: a car park's ground, with which kind it is as tagged. */
+  /** Imaginarium: a car park's ground, with which kind it is and what it is laid with, as tagged. */
   @Override
   public void processAllOsm(SourceFeature feature, FeatureCollector features) {
     if (feature.canBePolygon() && feature.hasTag("amenity", "parking")) {
       features.polygon(LAYER_NAME).setBufferPixels(BUFFER_SIZE).setMinZoom(Imaginarium.NEAR_ZOOM)
         .setMinPixelSizeOverrides(MIN_PIXEL_SIZE_THRESHOLDS)
         .setAttr(Fields.CLASS, "parking")
-        .setAttr("parking", nullIfEmpty(feature.getString("parking")));
+        .setAttr("parking", nullIfEmpty(feature.getString("parking")))
+        .setAttr("surface", nullIfEmpty(feature.getString("surface")));
     }
   }
 

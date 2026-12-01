@@ -741,8 +741,10 @@ class ImaginariumTest extends AbstractLayerTest {
       "_type", "polygon",
       "_minzoom", 14,
       "class", "parking",
-      "parking", "surface"
-    ), Map.of("_layer", "poi")), process(polygonFeature(Map.of("amenity", "parking", "parking", "surface"))));
+      "parking", "surface",
+      "surface", "gravel"
+    ), Map.of("_layer", "poi")), process(polygonFeature(Map.of("amenity", "parking", "parking", "surface", "surface",
+      "gravel"))));
     assertFeatures(14, List.of(Map.of(
       "_layer", "landuse",
       "class", "pitch",
