@@ -589,8 +589,26 @@ class ImaginariumTest extends AbstractLayerTest {
       "class", key,
       "subclass", value
     )), features);
-    // Only where mapped as a point: a bench drawn as a line is none.
+    // Only where mapped as a point or an area: a bench drawn as a line is none.
     assertFeatures(14, List.of(), process(lineFeature(Map.of(key, value))));
+  }
+
+  /** What is mapped as the area it covers is the point in it, but a building, which the building layer has. */
+  @Test
+  void testStandingArea() {
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "poi",
+      "_type", "point",
+      "_minzoom", 14,
+      "class", "man_made",
+      "subclass", "street_cabinet"
+    )), process(closedWayFeature(Map.of("man_made", "street_cabinet"))));
+    assertFeatures(14, List.of(Map.of("_layer", "poi", "class", "traffic_calming", "subclass", "island")),
+      process(polygonFeature(Map.of("traffic_calming", "island"))));
+    assertFeatures(14, List.of(Map.of("_layer", "building")),
+      process(polygonFeature(Map.of("man_made", "tower", "building", "tower"))));
+    assertFeatures(14, List.of(Map.of("_layer", "transportation")),
+      process(closedWayFeature(Map.of("highway", "service", "traffic_calming", "table"))));
   }
 
   @Test

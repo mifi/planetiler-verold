@@ -335,14 +335,18 @@ public class Poi implements
 
   /**
    * Imaginarium: what stands in the street, along a railway or a power line, mapped as a point (a street lamp, a bench,
-   * a tree, a crossing, a hydrant, a mast), by its key as class and its value as subclass (see
-   * {@link Imaginarium#STANDING}).
+   * a tree, a crossing, a hydrant, a mast) or as the area it covers (a street cabinet, a traffic island), by its key as
+   * class and its value as subclass (see {@link Imaginarium#STANDING}): an area as the point in it, but a building (a
+   * church's tower), which the building layer has, and a road coming back to where it began.
    */
   @Override
   public void processAllOsm(SourceFeature feature, FeatureCollector features) {
-    var standing = feature.isPoint() ? Imaginarium.standing(Imaginarium.STANDING, feature) : null;
+    boolean area = feature.canBePolygon() && !feature.hasTag("building") &&
+      !feature.hasTag("building:part") && !feature.hasTag("highway");
+    var standing = feature.isPoint() || area ? Imaginarium.standing(Imaginarium.STANDING, feature) : null;
     if (standing != null) {
-      Imaginarium.stands(standing, feature, features.point(LAYER_NAME));
+      Imaginarium.stands(standing, feature,
+        area ? features.pointOnSurface(LAYER_NAME) : features.point(LAYER_NAME));
     }
   }
 

@@ -277,9 +277,9 @@ public final class Imaginarium {
   }
 
   /**
-   * The things mapped as points that the world can stand up, each in the poi layer at the near zoom (see
-   * {@link Standing}: `highway` `street_lamp`, `natural` `tree`, `man_made` `tower`), carried STANDING_BUFFER past a
-   * tile's edge. In order: a node tagged as two of them is the first.
+   * The things mapped as points (or as small areas) that the world can stand up, each a point in the poi layer at the
+   * near zoom (see {@link Standing}: `highway` `street_lamp`, `natural` `tree`, `man_made` `tower`), carried
+   * STANDING_BUFFER past a tile's edge. In order: a node tagged as two of them is the first.
    */
   public static final List<Standing> STANDING = List.of(
     new Standing("highway", Set.of("street_lamp", "crossing", "traffic_signals", "stop", "give_way"),
