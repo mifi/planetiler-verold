@@ -722,6 +722,8 @@ class ImaginariumTest extends AbstractLayerTest {
   void testLinedTags() {
     assertFeatures(14, List.of(Map.of("_layer", "structure", "subclass", "line", "voltage", "420000")),
       process(lineFeature(Map.of("power", "line", "voltage", "420000"))));
+    assertFeatures(14, List.of(Map.of("_layer", "structure", "subclass", "fence", "fence_type", "chain_link")),
+      process(lineFeature(Map.of("barrier", "fence", "fence_type", "chain_link"))));
   }
 
   @Test

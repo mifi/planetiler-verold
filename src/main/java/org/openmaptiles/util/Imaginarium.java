@@ -317,7 +317,8 @@ public final class Imaginarium {
    * their towers, rows of trees and cliffs.
    */
   public static final List<Standing> LINED = List.of(
-    new Standing("barrier", Set.of("wall", "fence", "hedge", "retaining_wall", "guard_rail"), List.of()),
+    new Standing("barrier", Set.of("wall", "fence", "hedge", "retaining_wall", "guard_rail"),
+      List.of("fence_type")),
     new Standing("power", Set.of("line"), List.of("voltage")),
     new Standing("natural", Set.of("tree_row", "cliff"), List.of()));
 
