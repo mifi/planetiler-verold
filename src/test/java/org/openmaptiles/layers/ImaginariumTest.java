@@ -660,8 +660,29 @@ class ImaginariumTest extends AbstractLayerTest {
       expected.add(Map.of("_layer", "mountain_peak"));
     }
     assertFeatures(14, expected, process(lineFeature(Map.of(key, value))));
-    // A line only: a node tagged so is none.
+    // A node tagged so is none.
     assertFeatures(14, List.of(), process(pointFeature(Map.of(key, value))));
+  }
+
+  /**
+   * What is drawn round its edge is a line, and what is drawn as an area alone (`area=yes`, a multipolygon) an area.
+   */
+  @Test
+  void testLinedArea() {
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "structure",
+      "_type", "line",
+      "class", "barrier",
+      "subclass", "hedge"
+    )), process(closedWayFeature(Map.of("barrier", "hedge"))));
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "structure",
+      "_type", "polygon",
+      "_minzoom", 14,
+      "_buffer", Imaginarium.STANDING_BUFFER,
+      "class", "barrier",
+      "subclass", "hedge"
+    )), process(polygonFeature(Map.of("barrier", "hedge", "area", "yes"))));
   }
 
   @Test

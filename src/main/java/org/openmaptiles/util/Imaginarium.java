@@ -298,9 +298,9 @@ public final class Imaginarium {
   public static final List<String> STOP_TAGS = List.of("shelter", "bench");
 
   /**
-   * The things mapped as lines that the world can stand up, each in the structure layer at the near zoom (see
-   * {@link Standing}; `org.openmaptiles.addons.Structure`): walls, fences and hedges, power lines on their towers, rows
-   * of trees and cliffs.
+   * The things mapped as lines (or as the areas they cover) that the world can stand up, each in the structure layer at
+   * the near zoom (see {@link Standing}; `org.openmaptiles.addons.Structure`): walls, fences and hedges, power lines on
+   * their towers, rows of trees and cliffs.
    */
   public static final List<Standing> LINED = List.of(
     new Standing("barrier", Set.of("wall", "fence", "hedge", "retaining_wall", "guard_rail"), List.of()),
