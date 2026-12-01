@@ -318,7 +318,7 @@ public final class Imaginarium {
    */
   public static final List<Standing> LINED = List.of(
     new Standing("barrier", Set.of("wall", "fence", "hedge", "retaining_wall", "guard_rail"), List.of()),
-    new Standing("power", Set.of("line"), List.of()),
+    new Standing("power", Set.of("line"), List.of("voltage")),
     new Standing("natural", Set.of("tree_row", "cliff"), List.of()));
 
   /** The one of a list a feature is, the first; none where it is none of them. */

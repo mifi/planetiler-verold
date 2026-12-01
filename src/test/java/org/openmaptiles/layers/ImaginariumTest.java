@@ -719,6 +719,12 @@ class ImaginariumTest extends AbstractLayerTest {
   }
 
   @Test
+  void testLinedTags() {
+    assertFeatures(14, List.of(Map.of("_layer", "structure", "subclass", "line", "voltage", "420000")),
+      process(lineFeature(Map.of("power", "line", "voltage", "420000"))));
+  }
+
+  @Test
   void testPowerLineEveryNode() {
     var features = process(lineFeature(Map.of("power", "line"))).iterator();
     assertEquals(0, features.next().getPixelToleranceAtZoom(14));
