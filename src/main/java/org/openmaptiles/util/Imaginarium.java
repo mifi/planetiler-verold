@@ -303,7 +303,7 @@ public final class Imaginarium {
       List.of("crossing", "crossing:markings", "crossing:island", "kerb", "tactile_paving", "direction", "lamp_mount")),
     new Standing("amenity", Set.of("bench", "vending_machine"), List.of("vending", "backrest")),
     new Standing("leisure", Set.of("picnic_table"), List.of()),
-    new Standing("natural", Set.of("tree"), List.of("leaf_type", "genus")),
+    new Standing("natural", Set.of("tree"), List.of("leaf_type", "leaf_cycle", "genus")),
     new Standing("railway", Set.of("level_crossing", "signal"), List.of()),
     new Standing("traffic_calming", Set.of(), List.of()),
     new Standing("emergency", Set.of("fire_hydrant"), List.of()),

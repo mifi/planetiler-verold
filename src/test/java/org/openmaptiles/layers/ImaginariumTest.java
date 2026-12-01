@@ -830,10 +830,11 @@ class ImaginariumTest extends AbstractLayerTest {
       "class", "natural",
       "subclass", "tree",
       "leaf_type", "broadleaved",
+      "leaf_cycle", "deciduous",
       "genus", "Betula",
       "height", "<null>"
-    )), process(pointFeature(Map.of("natural", "tree", "leaf_type", "broadleaved", "genus", "Betula", "height",
-      "12"))));
+    )), process(pointFeature(Map.of("natural", "tree", "leaf_type", "broadleaved", "leaf_cycle", "deciduous", "genus",
+      "Betula", "height", "12"))));
   }
 
   @Test
