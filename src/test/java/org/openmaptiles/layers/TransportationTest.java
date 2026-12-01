@@ -2106,6 +2106,11 @@ class TransportationTest extends AbstractLayerTest {
       "highway", "pedestrian",
       "surface", "paving_stones"
     ))));
+    // Imaginarium: and the storey it is on, a platform's too
+    assertFeatures(14, List.of(Map.of("subclass", "pedestrian", "level", 1L, "_type", "polygon")),
+      process(polygonFeature(Map.of("highway", "pedestrian", "level", "1"))));
+    assertFeatures(14, List.of(Map.of("subclass", "platform", "level", 2L, "_type", "polygon")),
+      process(polygonFeature(Map.of("public_transport", "platform", "level", "2"))));
     assertFeatures(14, List.of(circularPath), process(closedWayFeature(Map.of(
       "highway", "pedestrian",
       "foot", "yes"

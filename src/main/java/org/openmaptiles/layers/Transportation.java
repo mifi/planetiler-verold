@@ -699,8 +699,9 @@ public class Transportation implements
   }
 
   /**
-   * Imaginarium: the storey a line is on, OpenMapTiles' `level` (a whole number, as it has it on footways and steps),
-   * on every line whose way has one: which storey a station's tracks or a road through a hall are on, beside `layer`.
+   * Imaginarium: the storey a line or an area is on, OpenMapTiles' `level` (a whole number, as it has it on footways
+   * and steps), on every one that says one: which storey a station's tracks, its platforms or a road through a hall are
+   * on, beside `layer`.
    */
   private static Long level(SourceFeature source) {
     return Parse.parseLongOrNull(source.getTag("level"));
@@ -757,6 +758,7 @@ public class Transportation implements
           .setAttr(Fields.SUBCLASS, highwaySubclass(highwayClass, element.publicTransport(), element.highway()))
           .setAttr(Fields.BRUNNEL, brunnel("bridge".equals(manMade), false, false))
           .setAttr(Fields.LAYER, nullIfLong(element.layer(), 0))
+          .setAttr(Fields.LEVEL, level(element.source()))
           .setSortKey(element.zOrder())
           .setMinZoom(13);
         Imaginarium.tagged(feature, element.source(), List.of());
