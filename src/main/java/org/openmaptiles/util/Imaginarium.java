@@ -78,6 +78,9 @@ public final class Imaginarium {
   /** When a building was built, as the year it says (see {@link #yearOf}). */
   public static final String START_DATE = "start_date";
 
+  /** Which layer a building is on (below 0 under the ground, above it over a road, a roof over a yard). */
+  public static final String LAYER = "layer";
+
   /** The colours a building and a part carry, as `#rrggbb` (see {@link #colourOf}). */
   public static final List<String> BUILDING_COLOURS = List.of("building:colour", "roof:colour");
 
@@ -361,7 +364,7 @@ public final class Imaginarium {
 
   /**
    * Puts a building's or a building part's id and fields on it at the near zoom: BUILDING_TAGS as tagged, and the
-   * counts, the roof's direction and the colours normalised, each left out where it is not one.
+   * counts, the roof's direction, the year, the layer and the colours normalised, each left out where it is not one.
    */
   public static void building(FeatureCollector.Feature feature, SourceFeature source) {
     tagged(feature, source, BUILDING_TAGS);
@@ -370,6 +373,8 @@ public final class Imaginarium {
     }
     feature.setAttrWithMinzoom(ROOF_DIRECTION, degreesOf(source.getTag(ROOF_DIRECTION)), NEAR_ZOOM);
     feature.setAttrWithMinzoom(START_DATE, yearOf(source.getTag(START_DATE)), NEAR_ZOOM);
+    // (As OpenMapTiles has a way's: a whole number, none where it is 0.)
+    feature.setAttrWithMinzoom(LAYER, Utils.nullIfLong(source.getLong(LAYER), 0), NEAR_ZOOM);
     for (String key : BUILDING_COLOURS) {
       feature.setAttrWithMinzoom(key, colourOf(source.getTag(key)), NEAR_ZOOM);
     }

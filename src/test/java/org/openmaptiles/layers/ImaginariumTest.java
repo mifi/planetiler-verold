@@ -112,6 +112,16 @@ class ImaginariumTest extends AbstractLayerTest {
   }
 
   @Test
+  void testBuildingLayer() {
+    assertFeatures(14, List.of(Map.of("_layer", "building", "layer", -1L)),
+      process(polygonFeature(Map.of("building", "yes", "layer", "-1"))));
+    for (var none : List.of("0", "ground")) {
+      assertFeatures(14, List.of(Map.of("_layer", "building", "layer", "<null>")),
+        process(polygonFeature(Map.of("building", "yes", "layer", none))));
+    }
+  }
+
+  @Test
   void testBuildingPartFields() {
     assertFeatures(14, List.of(with(with(EXPECTED, "building:part", "tower"), "building", "<null>")),
       process(polygonFeature(with(TAGGED, "building:part", "tower"))));
