@@ -12,6 +12,7 @@ import com.onthegomap.planetiler.TestUtils;
 import com.onthegomap.planetiler.VectorTile;
 import com.onthegomap.planetiler.archive.Tile;
 import com.onthegomap.planetiler.config.Arguments;
+import com.onthegomap.planetiler.geo.GeometryType;
 import com.onthegomap.planetiler.geo.TileCoord;
 import com.onthegomap.planetiler.mbtiles.Mbtiles;
 import com.onthegomap.planetiler.reader.FileFormatException;
@@ -185,14 +186,18 @@ class OpenMapTilesTest {
 
   @Test
   void testWrittenWithoutWhatNothingReads() throws IOException {
-    // Imaginarium: ids only on buildings' outlines and parts and on transportation, landcover only what is kept, a poi's
-    // name only a fuel station's, no house numbers' text; and what stands, as points in poi and lines in structure.
+    // Imaginarium: ids only on buildings' outlines and parts, on transportation, on runways' and taxiways' lines and on
+    // stadiums' and pitches' areas, landcover only what is kept, a poi's name only a fuel station's, no house numbers'
+    // text; and what stands, as points in poi and lines in structure.
     Map<String, Integer> standing = new java.util.HashMap<>();
     for (var tile : TestUtils.getTiles(mbtiles)) {
       for (var feature : VectorTile.decode(gunzip(tile.bytes()))) {
         var tags = feature.tags();
         boolean ids = "transportation".equals(feature.layer()) ||
-          ("building".equals(feature.layer()) && !tags.containsKey("entrance"));
+          ("building".equals(feature.layer()) && !tags.containsKey("entrance")) ||
+          ("aeroway".equals(feature.layer()) && feature.geometry().geomType() == GeometryType.LINE &&
+            List.of("runway", "taxiway").contains(tags.get("class"))) ||
+          ("landuse".equals(feature.layer()) && List.of("stadium", "pitch").contains(tags.get("class")));
         assertTrue(ids ? feature.id() != 0 : feature.id() == 0, feature::toString);
         switch (feature.layer()) {
           case "landcover" -> assertTrue(Imaginarium.LANDCOVER_KEPT.contains(tags.get("subclass")), feature::toString);

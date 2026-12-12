@@ -181,11 +181,24 @@ public final class Imaginarium {
   }
 
   /**
-   * The layers whose features keep their own ids, which the app reads: a building's (outlines and parts; a part names
-   * its outline's, `parent`) and a transportation way's (a tunnel's way, which the tunnel index names). An entrance, a
-   * point of the building layer, keeps none: nothing reads it.
+   * Whether a feature keeps its own id, which the app reads: a building's (outlines and parts; a part names its
+   * outline's, `parent`), a transportation way's (what its pieces in tiles side by side are joined by, and a tunnel's
+   * way, which the tunnel index names), a runway's and a taxiway's line (joined by it as a road's, and a runway's
+   * pieces put together whole and the runway known by it), and a stadium's and a pitch's area (its pieces put together
+   * across the tiles' seams by it, and the venue known by it). An entrance, a point of the building layer, keeps none,
+   * nor anything else: nothing reads it.
    */
-  private static final Set<String> WITH_IDS = Set.of("building", "transportation");
+  private static boolean idRead(String layer, VectorTile.Feature item) {
+    var type = item.geometry().geomType();
+    var kind = item.tags().get("class");
+    return switch (layer) {
+      case "building" -> type != GeometryType.POINT;
+      case "transportation" -> true;
+      case "aeroway" -> type == GeometryType.LINE && ("runway".equals(kind) || "taxiway".equals(kind));
+      case "landuse" -> type == GeometryType.POLYGON && ("stadium".equals(kind) || "pitch".equals(kind));
+      default -> false;
+    };
+  }
 
   /** The fields of each layer nothing in the app reads, beside the names (see {@link #unread}). */
   private static final Map<String, Set<String>> UNREAD = Map.of(
@@ -215,14 +228,12 @@ public final class Imaginarium {
 
   /**
    * What a tile's layer is written with: each feature without what nothing reads (see {@link #unread}), and without its
-   * own id but where the app reads it (see WITH_IDS).
+   * own id but where the app reads it (see {@link #idRead}).
    */
   public static List<VectorTile.Feature> trimmed(String layer, List<VectorTile.Feature> items) {
-    boolean ids = WITH_IDS.contains(layer);
     List<VectorTile.Feature> trimmed = new ArrayList<>(items.size());
     for (var item : items) {
-      boolean idKept = item.id() == VectorTile.NO_FEATURE_ID ||
-        (ids && !("building".equals(layer) && item.geometry().geomType() == GeometryType.POINT));
+      boolean idKept = item.id() == VectorTile.NO_FEATURE_ID || idRead(layer, item);
       boolean unread = false;
       for (var key : item.tags().keySet()) {
         unread |= unread(layer, key, item.tags());

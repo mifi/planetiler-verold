@@ -543,6 +543,19 @@ class ImaginariumTest extends AbstractLayerTest {
       assertEquals(List.of(feature(layer, 0, line, Map.of("class", "x", "name", "y"))),
         Imaginarium.trimmed(layer, List.of(feature(layer, 52, line, Map.of("class", "x", "name", "y")))));
     }
+    // A runway's and a taxiway's line keep their ids, an apron none; a stadium's and a pitch's area theirs, a park none.
+    var runway = newLineString(0, 0, 1, 1);
+    assertEquals(List.of(feature("aeroway", 52, runway, Map.of("class", "runway")),
+      feature("aeroway", 62, runway, Map.of("class", "taxiway")),
+      feature("aeroway", 0, line, Map.of("class", "apron"))),
+      Imaginarium.trimmed("aeroway", List.of(feature("aeroway", 52, runway, Map.of("class", "runway")),
+        feature("aeroway", 62, runway, Map.of("class", "taxiway")),
+        feature("aeroway", 72, line, Map.of("class", "apron")))));
+    assertEquals(List.of(feature("landuse", 52, line, Map.of("class", "stadium")),
+      feature("landuse", 63, line, Map.of("class", "pitch")), feature("landuse", 0, line, Map.of("class", "park"))),
+      Imaginarium.trimmed("landuse", List.of(feature("landuse", 52, line, Map.of("class", "stadium")),
+        feature("landuse", 63, line, Map.of("class", "pitch")),
+        feature("landuse", 72, line, Map.of("class", "park")))));
     // What has nothing to take off is the very feature.
     var bare = feature("transportation", 52, line, Map.of("class", "minor"));
     assertEquals(bare, Imaginarium.trimmed("transportation", List.of(bare)).getFirst());
