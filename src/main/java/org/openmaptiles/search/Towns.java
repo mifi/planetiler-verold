@@ -10,8 +10,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * GeoNames' cities500 (every populated place of 500 people or more, CC BY 4.0: credit GeoNames): the towns a street is
- * labelled with (its nearest) and the towns index "street, town" starts from.
+ * GeoNames' cities500 (every populated place of 500 people or more, CC BY 4.0: credit GeoNames) with their first-level
+ * regions from admin1CodesASCII: the towns an entry is labelled with (its nearest), and the town entries of the word
+ * index.
  */
 public final class Towns {
   /** How far apart the grid's lines are, in degrees. */
@@ -21,14 +22,23 @@ public final class Towns {
   final String[] alternates;
   final String[] country;
   final String[] admin1;
+  /** The GeoNames feature code: PPL, PPLA, PPLC ... */
+  final String[] feature;
+  /** {@link Fold#nameKey} of the name. */
+  final String[] key;
+  /** The region, or null. */
+  final Shards.Region[] region;
   final long[] id;
   final long[] population;
   final int[] lon5;
   final int[] lat5;
   private final Map<Long, List<Integer>> grid = new HashMap<>();
 
-  private Towns(List<String[]> rows) {
+  private Towns(List<String[]> rows, Map<String, Shards.Region> regions) {
     int n = rows.size();
+    feature = new String[n];
+    key = new String[n];
+    region = new Shards.Region[n];
     name = new String[n];
     ascii = new String[n];
     alternates = new String[n];
@@ -48,25 +58,58 @@ public final class Towns {
       lon5[i] = (int) Math.round(Double.parseDouble(c[5]) * 1e5);
       country[i] = c[8];
       admin1[i] = c[10];
+      feature[i] = c[7];
+      key[i] = Fold.nameKey(name[i]);
+      region[i] = regions.get(country[i] + "." + admin1[i]);
       population[i] = c[14].isEmpty() ? 0 : Long.parseLong(c[14]);
       grid.computeIfAbsent(gridKey(gx(lon5[i] / 1e5), gy(lat5[i] / 1e5)), k -> new ArrayList<>()).add(i);
     }
   }
 
-  /** Reads cities500.txt (GeoNames' tab-separated columns). */
-  public static Towns load(Path file) throws IOException {
+  /** The common abbreviations of Canada's and Australia's regions, by country.admin1; the US's are their codes. */
+  private static final Map<String, String> ABBREVIATIONS = abbreviations(
+    "CA", "01 AB, 02 BC, 03 MB, 04 NB, 05 NL, 07 NS, 08 ON, 09 PE, 10 QC, 11 SK, 12 YT, 13 NT, 14 NU",
+    "AU", "01 ACT, 02 NSW, 03 NT, 04 QLD, 05 SA, 06 TAS, 07 VIC, 08 WA");
+
+  private static Map<String, String> abbreviations(String... countryAndList) {
+    Map<String, String> out = new HashMap<>();
+    for (int i = 0; i < countryAndList.length; i += 2) {
+      for (String pair : countryAndList[i + 1].split(", ")) {
+        String[] codeAbbr = pair.split(" ");
+        out.put(countryAndList[i] + "." + codeAbbr[0], codeAbbr[1]);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Reads cities500.txt (GeoNames' tab-separated columns) and, if given, admin1CodesASCII.txt (lines
+   * {@code CC.code<TAB>name<TAB>asciiname<TAB>geonameId}).
+   */
+  public static Towns load(Path cities, Path admin1) throws IOException {
+    Map<String, Shards.Region> regions = new HashMap<>();
+    if (admin1 != null) {
+      for (String line : Files.readAllLines(admin1, StandardCharsets.UTF_8)) {
+        String[] c = line.split("\t", -1);
+        if (c.length >= 4 && !c[3].isBlank()) {
+          String code = c[0];
+          String abbr = code.startsWith("US.") ? code.substring(3) : ABBREVIATIONS.getOrDefault(code, "");
+          regions.put(code, new Shards.Region(c[1], abbr, Long.parseLong(c[3].strip())));
+        }
+      }
+    }
     List<String[]> rows = new ArrayList<>();
-    for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+    for (String line : Files.readAllLines(cities, StandardCharsets.UTF_8)) {
       if (!line.isEmpty()) {
         rows.add(line.split("\t", -1));
       }
     }
-    return new Towns(rows);
+    return new Towns(rows, regions);
   }
 
-  /** Towns from rows in cities500's columns, for tests. */
-  static Towns of(List<String[]> rows) {
-    return new Towns(rows);
+  /** Town {@code i} as a label: its name, GeoNames id, country and region. */
+  Shards.Label label(int i) {
+    return new Shards.Label(name[i], id[i], country[i], region[i]);
   }
 
   public int size() {
@@ -92,6 +135,23 @@ public final class Towns {
 
   private static long gridKey(int x, int y) {
     return ((long) x << 32) | (y & 0xFFFFFFFFL);
+  }
+
+  /** Whether a town whose {@link Fold#nameKey} is {@code nameKey} is within {@code km} of a position. */
+  public boolean named(String nameKey, int atLon5, int atLat5, double km) {
+    double lat = atLat5 / 1e5, cos = Math.max(0.05, Math.cos(Math.toRadians(lat)));
+    int x0 = gx(atLon5 / 1e5), y0 = gy(lat), rx = (int) Math.ceil(km / 111.32 / cos / CELL),
+      ry = (int) Math.ceil(km / 111.32 / CELL);
+    for (int dx = -Math.min(rx, COLUMNS / 2); dx <= Math.min(rx, COLUMNS / 2); dx++) {
+      for (int dy = -ry; dy <= ry; dy++) {
+        for (int i : grid.getOrDefault(gridKey(Math.floorMod(x0 + dx, COLUMNS), y0 + dy), List.of())) {
+          if (key[i].equals(nameKey) && SearchArchive.km(lon5[i], lat5[i], atLon5, atLat5) <= km) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   /** The nearest town to a position in 1e-5 degrees (distance on the local plane), or -1 if none within 20°. */

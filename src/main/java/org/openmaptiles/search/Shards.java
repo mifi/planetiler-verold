@@ -3,7 +3,9 @@ package org.openmaptiles.search;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,36 +14,44 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 /**
- * The search archive's shards, as docs/search-format.md describes them: a name shard, a number shard and a towns
- * bucket, each written column by column (all of one field, then the next) so that gzip finds like next to like.
- * Positions are in 1e-5 degrees, each written as the difference from the one before it in the shard.
+ * The search archive's tiles, as docs/search-format.md describes them: a name shard, a number shard, a word bucket and
+ * the key list, each written column by column (all of one field, then the next) so that gzip finds like next to like.
+ * Name shards and word buckets end with the same entry columns. Positions are in 1e-5 degrees, each written as the
+ * difference from the one before it in its column.
  */
 public final class Shards {
-  /** The format number, in each shard and in the archive's metadata; a change a reader would misread bumps it. */
-  public static final int FORMAT = 1;
-  public static final int NAMES = 1, NUMBERS = 2, TOWNS = 3;
-  /** What a name entry is. */
-  public static final int STREET = 0, SQUARE = 1, PLACE = 2, ADDRESS = 3;
+  /** The format number, in each tile and in the archive's metadata; a change a reader would misread bumps it. */
+  public static final int FORMAT = 2;
+  public static final int NAMES = 1, NUMBERS = 2, WORDS = 4, KEYS = 5;
+  /** What an entry is. Name shards hold the first four; word buckets all. */
+  public static final int STREET = 0, SQUARE = 1, PLACE = 2, ADDRESS = 3, TOWN = 4, POI = 5, POSTCODE = 6;
 
   private Shards() {}
 
   /** A position in 1e-5 degrees. */
   public record Point(int lon5, int lat5) {}
 
-  /** A town label: its text, and the GeoNames id of a cities500 town or 0. */
-  public record Label(String text, long geonameId) {}
+  /** A GeoNames first-level region: its name, its common abbreviation or "", its GeoNames id. */
+  public record Region(String name, String abbr, long geonameId) {}
 
   /**
-   * Where {@code count} of an entry's house numbers are: the number shard at this point, its entry of this folded name
-   * and of the town of the label {@code town} (an index into the shard's label table).
+   * A label: its text, the GeoNames id of a cities500 town or 0, its country (ISO 3166-1 alpha-2) and region (or null).
    */
-  public record NumberRef(Point point, int town, long count) {}
+  public record Label(String text, long geonameId, String country, Region region) {}
 
-  /** One name entry. {@code labels} index the shard's label table, the nearest town's first. */
-  public record NameEntry(String name, int kind, String type, List<String> aliases, List<Integer> labels,
-    long numbers, List<NumberRef> numberRefs, List<Point> points) {}
+  /**
+   * Where {@code count} of an entry's house numbers are: the number shard at this point, its entry of this name
+   * (nameKey) and of the geonameId of the label {@code label} (an index into the tile's label table).
+   */
+  public record NumberRef(Point point, int label, long count) {}
 
-  public record NameShard(Cells.Cell cell, List<Label> labels, List<NameEntry> entries) {}
+  /**
+   * One entry. {@code labels} index the tile's label table, the nearest town's first; {@code points} has one at least.
+   */
+  public record Entry(String name, int kind, String type, List<String> aliases, List<Integer> labels, long numbers,
+    List<Point> points, List<NumberRef> refs, int importance, long population) {}
+
+  public record NameShard(Cells.Cell cell, List<Label> labels, List<Entry> entries) {}
 
   public record HouseNumber(String number, Point point) {}
 
@@ -50,12 +60,10 @@ public final class Shards {
 
   public record NumberShard(Cells.Cell cell, List<NumberEntry> entries) {}
 
-  public record Town(String name, String country, String admin1, long population, long geonameId, Point point) {}
+  /** A key of a word bucket that lists only its first entries, and how many it has in all. */
+  public record CutKey(String key, long total) {}
 
-  /** A folded key and the town (an index into the bucket's towns) it finds. */
-  public record TownKey(String key, int town) {}
-
-  public record TownBucket(int index, List<Town> towns, List<TownKey> keys) {}
+  public record WordBucket(int index, List<CutKey> cut, List<Label> labels, List<Entry> entries) {}
 
   private static final class Deltas {
     long lon = 0, lat = 0;
@@ -77,79 +85,126 @@ public final class Shards {
     return new Bytes.Out().u(FORMAT).u(layer).u(cell.z()).u(cell.x()).u(cell.y());
   }
 
-  private static Cells.Cell readHeader(Bytes.In in, int layer) {
+  private static void checkHeader(Bytes.In in, int layer) {
     long format = in.u(), got = in.u();
     if (format != FORMAT || got != layer) {
       throw new IllegalArgumentException(
-        "not a format " + FORMAT + " shard of layer " + layer + ": " + format + "/" + got);
+        "not a format " + FORMAT + " tile of layer " + layer + ": " + format + "/" + got);
     }
+  }
+
+  private static Cells.Cell readCell(Bytes.In in, int layer) {
+    checkHeader(in, layer);
     return new Cells.Cell(in.ui(), in.ui(), in.ui());
   }
 
-  public static byte[] encode(NameShard shard) {
-    Bytes.Out out = header(NAMES, shard.cell());
-    out.u(shard.labels().size());
-    for (Label l : shard.labels()) {
-      out.str(l.text()).u(l.geonameId());
+  /** A sorted list of strings, front-coded: each as the bytes it shares with the one before and what it adds. */
+  static void strs(Bytes.Out out, List<String> strings) {
+    byte[] prev = new byte[0];
+    for (String s : strings) {
+      byte[] b = s.getBytes(StandardCharsets.UTF_8);
+      int shared = Arrays.mismatch(prev, b);
+      shared = shared < 0 ? b.length : shared;
+      out.u(shared).raw(Arrays.copyOfRange(b, shared, b.length), true);
+      prev = b;
     }
+  }
+
+  static List<String> strs(Bytes.In in, int n) {
+    List<String> out = new ArrayList<>(n);
+    byte[] prev = new byte[0];
+    for (int i = 0; i < n; i++) {
+      int shared = in.ui();
+      byte[] added = in.bytes();
+      byte[] b = Arrays.copyOf(prev, shared + added.length);
+      System.arraycopy(added, 0, b, shared, added.length);
+      out.add(new String(b, StandardCharsets.UTF_8));
+      prev = b;
+    }
+    return out;
+  }
+
+  // ---- the entry columns: the end of a name shard and of a word bucket ----
+
+  private static void encodeEntries(Bytes.Out out, List<Label> labels, List<Entry> entries) {
+    Map<Region, Integer> regions = new LinkedHashMap<>();
+    for (Label l : labels) {
+      if (l.region() != null) {
+        regions.putIfAbsent(l.region(), regions.size());
+      }
+    }
+    out.u(regions.size());
+    regions.keySet().forEach(r -> out.str(r.name()).str(r.abbr()).u(r.geonameId()));
+    out.u(labels.size());
+    labels.forEach(l -> out.str(l.text()).u(l.geonameId()).str(l.country()));
+    labels.forEach(l -> out.u(l.region() == null ? 0 : 1 + regions.get(l.region())));
     Map<String, Integer> types = new LinkedHashMap<>();
-    for (NameEntry e : shard.entries()) {
+    for (Entry e : entries) {
       types.putIfAbsent(e.type(), types.size());
     }
     out.u(types.size());
     types.keySet().forEach(out::str);
-    List<NameEntry> entries = shard.entries();
     out.u(entries.size());
-    entries.forEach(e -> out.str(e.name()));
+    strs(out, entries.stream().map(Entry::name).toList());
     entries.forEach(e -> out.u(e.kind()).u(types.get(e.type())));
-    for (NameEntry e : entries) {
+    for (Entry e : entries) {
       out.u(e.aliases().size());
       e.aliases().forEach(out::str);
     }
-    for (NameEntry e : entries) {
+    for (Entry e : entries) {
       out.u(e.labels().size());
       e.labels().forEach(out::u);
     }
     entries.forEach(e -> out.u(e.numbers()));
-    Deltas refs = new Deltas();
-    for (NameEntry e : entries) {
-      out.u(e.numberRefs().size());
-      for (NumberRef r : e.numberRefs()) {
-        refs.write(out, r.point());
-        out.u(r.town()).u(r.count());
-      }
-    }
     Deltas points = new Deltas();
-    for (NameEntry e : entries) {
+    for (Entry e : entries) {
       out.u(e.points().size());
       e.points().forEach(p -> points.write(out, p));
     }
-    return out.bytes();
+    for (Entry e : entries) {
+      out.u(e.refs().size());
+      Point first = e.points().getFirst();
+      for (NumberRef r : e.refs()) {
+        out.s(r.point().lon5() - first.lon5()).s(r.point().lat5() - first.lat5()).u(r.label()).u(r.count());
+      }
+    }
+    entries.forEach(e -> out.u(e.importance()));
+    entries.forEach(e -> out.u(e.population()));
   }
 
-  public static NameShard decodeNames(byte[] raw) {
-    Bytes.In in = new Bytes.In(raw);
-    Cells.Cell cell = readHeader(in, NAMES);
-    List<Label> labels = new ArrayList<>();
+  private record Entries(List<Label> labels, List<Entry> entries) {}
+
+  private static Entries decodeEntries(Bytes.In in) {
+    List<Region> regions = new ArrayList<>();
     for (int i = in.ui(); i > 0; i--) {
-      labels.add(new Label(in.str(), in.u()));
+      regions.add(new Region(in.str(), in.str(), in.u()));
+    }
+    int nl = in.ui();
+    String[] text = new String[nl], country = new String[nl];
+    long[] id = new long[nl];
+    for (int i = 0; i < nl; i++) {
+      text[i] = in.str();
+      id[i] = in.u();
+      country[i] = in.str();
+    }
+    List<Label> labels = new ArrayList<>(nl);
+    for (int i = 0; i < nl; i++) {
+      int r = in.ui();
+      labels.add(new Label(text[i], id[i], country[i], r == 0 ? null : regions.get(r - 1)));
     }
     List<String> types = new ArrayList<>();
     for (int i = in.ui(); i > 0; i--) {
       types.add(in.str());
     }
     int n = in.ui();
-    String[] names = new String[n];
+    List<String> names = strs(in, n);
     int[] kinds = new int[n];
     String[] typeOf = new String[n];
-    for (int i = 0; i < n; i++) {
-      names[i] = in.str();
-    }
     for (int i = 0; i < n; i++) {
       kinds[i] = in.ui();
       typeOf[i] = types.get(in.ui());
     }
-    List<List<String>> aliases = new ArrayList<>();
+    List<List<String>> aliases = new ArrayList<>(n);
     for (int i = 0; i < n; i++) {
       List<String> a = new ArrayList<>();
       for (int k = in.ui(); k > 0; k--) {
@@ -157,7 +212,7 @@ public final class Shards {
       }
       aliases.add(a);
     }
-    List<List<Integer>> labelsOf = new ArrayList<>();
+    List<List<Integer>> labelsOf = new ArrayList<>(n);
     for (int i = 0; i < n; i++) {
       List<Integer> a = new ArrayList<>();
       for (int k = in.ui(); k > 0; k--) {
@@ -169,51 +224,154 @@ public final class Shards {
     for (int i = 0; i < n; i++) {
       numbers[i] = in.u();
     }
-    Deltas refDeltas = new Deltas();
-    List<List<NumberRef>> refs = new ArrayList<>();
+    Deltas pointDeltas = new Deltas();
+    List<List<Point>> points = new ArrayList<>(n);
+    for (int i = 0; i < n; i++) {
+      List<Point> a = new ArrayList<>();
+      for (int k = in.ui(); k > 0; k--) {
+        a.add(pointDeltas.read(in));
+      }
+      points.add(a);
+    }
+    List<List<NumberRef>> refs = new ArrayList<>(n);
     for (int i = 0; i < n; i++) {
       List<NumberRef> a = new ArrayList<>();
+      Point first = points.get(i).isEmpty() ? new Point(0, 0) : points.get(i).getFirst();
       for (int k = in.ui(); k > 0; k--) {
-        a.add(new NumberRef(refDeltas.read(in), in.ui(), in.u()));
+        int lon = (int) (first.lon5() + in.s()), lat = (int) (first.lat5() + in.s());
+        a.add(new NumberRef(new Point(lon, lat), in.ui(), in.u()));
       }
       refs.add(a);
     }
-    Deltas pointDeltas = new Deltas();
-    List<NameEntry> entries = new ArrayList<>(n);
+    int[] importance = new int[n];
     for (int i = 0; i < n; i++) {
-      List<Point> pts = new ArrayList<>();
-      for (int k = in.ui(); k > 0; k--) {
-        pts.add(pointDeltas.read(in));
-      }
-      entries.add(new NameEntry(names[i], kinds[i], typeOf[i], aliases.get(i), labelsOf.get(i), numbers[i],
-        refs.get(i), pts));
+      importance[i] = in.ui();
     }
-    return new NameShard(cell, labels, entries);
+    List<Entry> entries = new ArrayList<>(n);
+    for (int i = 0; i < n; i++) {
+      entries.add(new Entry(names.get(i), kinds[i], typeOf[i], aliases.get(i), labelsOf.get(i), numbers[i],
+        points.get(i), refs.get(i), importance[i], in.u()));
+    }
+    return new Entries(labels, entries);
   }
+
+  // ---- name shards ----
+
+  public static byte[] encode(NameShard shard) {
+    Bytes.Out out = header(NAMES, shard.cell());
+    encodeEntries(out, shard.labels(), shard.entries());
+    return out.bytes();
+  }
+
+  public static NameShard decodeNames(byte[] raw) {
+    Bytes.In in = new Bytes.In(raw);
+    Cells.Cell cell = readCell(in, NAMES);
+    Entries e = decodeEntries(in);
+    return new NameShard(cell, e.labels(), e.entries());
+  }
+
+  // ---- word buckets and the key list ----
+
+  public static byte[] encode(WordBucket bucket) {
+    return new Bytes.Out().raw(wordsHeader(bucket.index()), false).raw(wordsBody(bucket), false).bytes();
+  }
+
+  /** A word bucket's header: format, layer, its number. */
+  static byte[] wordsHeader(int index) {
+    return new Bytes.Out().u(FORMAT).u(WORDS).u(index).bytes();
+  }
+
+  /** A word bucket after its header: the cut table and the entry columns. */
+  static byte[] wordsBody(WordBucket bucket) {
+    Bytes.Out out = new Bytes.Out().u(bucket.cut().size());
+    strs(out, bucket.cut().stream().map(CutKey::key).toList());
+    bucket.cut().forEach(c -> out.u(c.total()));
+    encodeEntries(out, bucket.labels(), bucket.entries());
+    return out.bytes();
+  }
+
+  public static WordBucket decodeWords(byte[] raw) {
+    Bytes.In in = new Bytes.In(raw);
+    checkHeader(in, WORDS);
+    int index = in.ui(), c = in.ui();
+    List<String> keys = strs(in, c);
+    List<CutKey> cut = new ArrayList<>(c);
+    for (String key : keys) {
+      cut.add(new CutKey(key, in.u()));
+    }
+    Entries e = decodeEntries(in);
+    return new WordBucket(index, cut, e.labels(), e.entries());
+  }
+
+  /** The key list: bucket b's key, sorted. */
+  public static byte[] encodeKeys(List<String> keys) {
+    Bytes.Out out = new Bytes.Out().u(FORMAT).u(KEYS).u(keys.size());
+    strs(out, keys);
+    return out.bytes();
+  }
+
+  public static List<String> decodeKeys(byte[] raw) {
+    Bytes.In in = new Bytes.In(raw);
+    checkHeader(in, KEYS);
+    return strs(in, in.ui());
+  }
+
+  // ---- number shards ----
 
   public static byte[] encode(NumberShard shard) {
     Bytes.Out out = header(NUMBERS, shard.cell());
     List<NumberEntry> entries = shard.entries();
     out.u(entries.size());
-    entries.forEach(e -> out.str(e.name()));
+    strs(out, entries.stream().map(NumberEntry::name).toList());
     entries.forEach(e -> out.u(e.geonameId()));
     entries.forEach(e -> out.u(e.numbers().size()));
-    entries.forEach(e -> e.numbers().forEach(h -> out.str(h.number())));
+    for (NumberEntry e : entries) {
+      long last = 0;
+      for (HouseNumber h : e.numbers()) {
+        last = writeNumber(out, h.number(), last);
+      }
+    }
     Deltas deltas = new Deltas();
     entries.forEach(e -> e.numbers().forEach(h -> deltas.write(out, h.point())));
     return out.bytes();
   }
 
+  /** The length of a text's longest leading run of ASCII digits. */
+  static int leadingDigits(String s) {
+    int i = 0;
+    while (i < s.length() && s.charAt(i) >= '0' && s.charAt(i) <= '9') {
+      i++;
+    }
+    return i;
+  }
+
+  /**
+   * A house number as the difference of the number it starts with from {@code last}, and what follows it; verbatim
+   * where it starts with no number, with 0, with more than 9 digits, or with a number below {@code last}. Returns the
+   * new {@code last}.
+   */
+  static long writeNumber(Bytes.Out out, String number, long last) {
+    int d = leadingDigits(number);
+    long value = d == 0 || d > 9 || number.charAt(0) == '0' ? -1 : Long.parseLong(number.substring(0, d));
+    if (value < last) {
+      out.u(0).str(number);
+      return last;
+    }
+    String rest = number.substring(d);
+    out.u(1 + 2 * (value - last) + (rest.isEmpty() ? 0 : 1));
+    if (!rest.isEmpty()) {
+      out.str(rest);
+    }
+    return value;
+  }
+
   public static NumberShard decodeNumbers(byte[] raw) {
     Bytes.In in = new Bytes.In(raw);
-    Cells.Cell cell = readHeader(in, NUMBERS);
+    Cells.Cell cell = readCell(in, NUMBERS);
     int n = in.ui();
-    String[] names = new String[n];
+    List<String> names = strs(in, n);
     long[] towns = new long[n];
     int[] counts = new int[n];
-    for (int i = 0; i < n; i++) {
-      names[i] = in.str();
-    }
     for (int i = 0; i < n; i++) {
       towns[i] = in.u();
     }
@@ -223,8 +381,15 @@ public final class Shards {
     List<List<String>> numbers = new ArrayList<>();
     for (int i = 0; i < n; i++) {
       List<String> a = new ArrayList<>();
+      long last = 0;
       for (int k = 0; k < counts[i]; k++) {
-        a.add(in.str());
+        long v = in.u();
+        if (v == 0) {
+          a.add(in.str());
+        } else {
+          last += (v - 1) >> 1;
+          a.add(((v - 1) & 1) == 1 ? last + in.str() : Long.toString(last));
+        }
       }
       numbers.add(a);
     }
@@ -235,70 +400,12 @@ public final class Shards {
       for (String number : numbers.get(i)) {
         h.add(new HouseNumber(number, deltas.read(in)));
       }
-      entries.add(new NumberEntry(names[i], towns[i], h));
+      entries.add(new NumberEntry(names.get(i), towns[i], h));
     }
     return new NumberShard(cell, entries);
   }
 
-  public static byte[] encode(TownBucket bucket) {
-    Bytes.Out out = new Bytes.Out().u(FORMAT).u(TOWNS).u(bucket.index());
-    List<Town> towns = bucket.towns();
-    out.u(towns.size());
-    towns.forEach(t -> out.str(t.name()));
-    towns.forEach(t -> out.str(t.country()));
-    towns.forEach(t -> out.str(t.admin1()));
-    towns.forEach(t -> out.u(t.population()));
-    towns.forEach(t -> out.u(t.geonameId()));
-    Deltas deltas = new Deltas();
-    towns.forEach(t -> deltas.write(out, t.point()));
-    out.u(bucket.keys().size());
-    bucket.keys().forEach(k -> out.str(k.key()));
-    bucket.keys().forEach(k -> out.u(k.town()));
-    return out.bytes();
-  }
-
-  public static TownBucket decodeTowns(byte[] raw) {
-    Bytes.In in = new Bytes.In(raw);
-    long format = in.u(), layer = in.u();
-    if (format != FORMAT || layer != TOWNS) {
-      throw new IllegalArgumentException("not a format " + FORMAT + " towns bucket: " + format + "/" + layer);
-    }
-    int index = in.ui(), n = in.ui();
-    String[] name = new String[n], country = new String[n], admin1 = new String[n];
-    long[] population = new long[n], id = new long[n];
-    for (int i = 0; i < n; i++) {
-      name[i] = in.str();
-    }
-    for (int i = 0; i < n; i++) {
-      country[i] = in.str();
-    }
-    for (int i = 0; i < n; i++) {
-      admin1[i] = in.str();
-    }
-    for (int i = 0; i < n; i++) {
-      population[i] = in.u();
-    }
-    for (int i = 0; i < n; i++) {
-      id[i] = in.u();
-    }
-    Deltas deltas = new Deltas();
-    List<Town> towns = new ArrayList<>(n);
-    for (int i = 0; i < n; i++) {
-      towns.add(new Town(name[i], country[i], admin1[i], population[i], id[i], deltas.read(in)));
-    }
-    int k = in.ui();
-    String[] keys = new String[k];
-    for (int i = 0; i < k; i++) {
-      keys[i] = in.str();
-    }
-    List<TownKey> townKeys = new ArrayList<>(k);
-    for (int i = 0; i < k; i++) {
-      townKeys.add(new TownKey(keys[i], in.ui()));
-    }
-    return new TownBucket(index, towns, townKeys);
-  }
-
-  /** Gzip at the highest level, as the shards are stored. */
+  /** Gzip at the highest level, as the tiles are stored. */
   public static byte[] gzip(byte[] raw) {
     var bytes = new ByteArrayOutputStream(raw.length / 2 + 64);
     try (var out = new GZIPOutputStream(bytes) {
@@ -326,7 +433,7 @@ public final class Shards {
    * &lt; 2B &lt; 10.
    */
   public static int compareNumbers(String a, String b) {
-    int da = digits(a), db = digits(b);
+    int da = leadingDigits(a), db = leadingDigits(b);
     if ((da == 0) != (db == 0)) {
       return da == 0 ? -1 : 1;
     }
@@ -336,14 +443,6 @@ public final class Shards {
       c = a.substring(da).compareTo(b.substring(db));
     }
     return c != 0 ? c : a.compareTo(b);
-  }
-
-  private static int digits(String s) {
-    int i = 0;
-    while (i < s.length() && s.charAt(i) >= '0' && s.charAt(i) <= '9') {
-      i++;
-    }
-    return i;
   }
 
   private static String stripZeros(String s) {

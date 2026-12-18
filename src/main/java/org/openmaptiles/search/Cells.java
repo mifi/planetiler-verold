@@ -50,8 +50,8 @@ public final class Cells {
   }
 
   /**
-   * Bucket {@code i} of a numbered layer at zoom z (the towns index, phase 2's name index): the tile with id
-   * {@code base(z) + i}, read by that id or by its z/x/y. A zoom holds 4^z of them.
+   * Bucket {@code i} of a numbered layer at zoom z (the word index): the tile with id {@code base(z) + i}, read by that
+   * id or by its z/x/y. A zoom holds 4^z of them.
    */
   public static long numbered(int z, int i) {
     if (i < 0 || i >= numberedTiles(z)) {

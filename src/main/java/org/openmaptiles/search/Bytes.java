@@ -108,6 +108,14 @@ final class Bytes {
       return text;
     }
 
+    /** A u length, then that many bytes. */
+    byte[] bytes() {
+      int len = ui();
+      byte[] out = java.util.Arrays.copyOfRange(b, pos, pos + len);
+      pos += len;
+      return out;
+    }
+
     int i32() {
       int v = ((b[pos] & 0xFF) << 24) | ((b[pos + 1] & 0xFF) << 16) | ((b[pos + 2] & 0xFF) << 8) | (b[pos + 3] & 0xFF);
       pos += 4;

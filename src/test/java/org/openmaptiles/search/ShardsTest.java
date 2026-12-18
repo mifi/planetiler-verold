@@ -17,41 +17,99 @@ class ShardsTest {
     return new Shards.Point(lon5, lat5);
   }
 
+  private static final Shards.Region AKERSHUS = new Shards.Region("Akershus", "", 3162656);
+  private static final Shards.Region MAINE = new Shards.Region("Maine", "ME", 4971068);
+
+  private static Shards.Entry entry(String name, int kind, String type, List<String> aliases, List<Integer> labels,
+    long numbers, List<Shards.Point> points, List<Shards.NumberRef> refs, int importance, long population) {
+    return new Shards.Entry(name, kind, type, aliases, labels, numbers, points, refs, importance, population);
+  }
+
   @Test
   void testNameShardRoundTrip() {
     var shard = new Shards.NameShard(new Cells.Cell(10, 543, 297), List.of(
-      new Shards.Label("Lillestrøm", 3147465), new Shards.Label("LILLESTRØM", 0), new Shards.Label("Volla", 0)),
+      new Shards.Label("Lillestrøm", 3147465, "NO", AKERSHUS), new Shards.Label("LILLESTRØM", 0, "NO", null),
+      new Shards.Label("Volla", 0, "NO", null), new Shards.Label("Portland", 4975802, "US", MAINE),
+      new Shards.Label("", 0, "", null)),
       List.of(
-        new Shards.NameEntry("Storgata", Shards.STREET, "primary", List.of("Storgt."), List.of(0, 2), 92,
-          List.of(new Shards.NumberRef(p(1_104_747, 5_995_562), 0, 7)), List.of(p(1_104_720, 5_995_457),
-            p(1_105_100, 5_995_900))),
-        new Shards.NameEntry("Hyttesone H", Shards.ADDRESS, "", List.of(), List.of(0), 255,
-          List.of(new Shards.NumberRef(p(-980_062, -5_900_669), 0, 7),
-            new Shards.NumberRef(p(980_076, 5_900_075), 0, 7)),
-          List.of(p(-980_062, -5_900_669))),
-        new Shards.NameEntry("Volla", Shards.PLACE, "suburb", List.of(), List.of(0, 1), 0, List.of(),
-          List.of(p(18_000_000, -8_500_000)))));
+        entry("Storgata", Shards.STREET, "primary", List.of("Storgt."), List.of(0, 2), 92,
+          List.of(p(1_104_720, 5_995_457), p(1_105_100, 5_995_900)),
+          List.of(new Shards.NumberRef(p(1_104_720, 5_995_457), 0, 7), new Shards.NumberRef(p(1_104_747, 5_995_562),
+            4, 85)),
+          63, 0),
+        entry("Storgata", Shards.ADDRESS, "", List.of(), List.of(0), 255,
+          List.of(p(-980_062, -5_900_669)), List.of(new Shards.NumberRef(p(-980_062, -5_900_669), 0, 7),
+            new Shards.NumberRef(p(980_076, 5_900_075), 0, 248)),
+          0, 0),
+        entry("Volla", Shards.PLACE, "suburb", List.of(), List.of(0, 1), 0, List.of(p(18_000_000, -8_500_000)),
+          List.of(), 255, 12_000),
+        entry("Congress Street", Shards.STREET, "secondary", List.of(), List.of(3), 0,
+          List.of(p(-17_999_999, 4_365_000)), List.of(), 1, 0)));
     byte[] raw = Shards.encode(shard);
     assertEquals(shard, Shards.decodeNames(raw));
     assertEquals(shard, Shards.decodeNames(Shards.gunzip(Shards.gzip(raw))));
   }
 
   @Test
+  void testWordBucketRoundTrip() {
+    var bucket = new Shards.WordBucket(41, List.of(new Shards.CutKey("gate", 3155), new Shards.CutKey("gata", 2001)),
+      List.of(new Shards.Label("Oslo", 3143244, "NO", null), new Shards.Label("Paris", 2988507, "FR",
+        new Shards.Region("Île-de-France", "", 3012874))),
+      List.of(
+        entry("Oslo", Shards.TOWN, "PPLC", List.of("Christiania"), List.of(0), 0, List.of(p(1_074_610, 5_991_270)),
+          List.of(), 70, 1_082_575),
+        entry("Tour Eiffel", Shards.POI, "attraction", List.of("Eiffel Tower"), List.of(1), 0,
+          List.of(p(229_450, 4_885_830)), List.of(), 66, 0),
+        entry("0150", Shards.POSTCODE, "postcode", List.of(), List.of(0), 412, List.of(p(1_075_000, 5_990_900)),
+          List.of(), 42, 0),
+        entry("Karl Johans gate", Shards.STREET, "pedestrian", List.of(), List.of(0), 120,
+          List.of(p(1_074_200, 5_991_300)), List.of(new Shards.NumberRef(p(1_074_200, 5_991_300), 0, 120)), 57, 0)));
+    assertEquals(bucket, Shards.decodeWords(Shards.encode(bucket)));
+    assertEquals(bucket, Shards.decodeWords(Shards.gunzip(Shards.gzip(Shards.encode(bucket)))));
+  }
+
+  @Test
+  void testKeyListRoundTrip() {
+    List<String> keys = List.of("", "0", "a", "al", "ala", "b", "ø", "丁", "丁目");
+    assertEquals(keys, Shards.decodeKeys(Shards.encodeKeys(keys)));
+    assertThrows(IllegalArgumentException.class, () -> Shards.decodeWords(Shards.encodeKeys(keys)));
+  }
+
+  @Test
+  void testStringsFrontCoded() {
+    // a shared prefix may end inside a character: "Øya" and "Østre" share one byte of Ø's two
+    List<String> strings = List.of("", "Storgata", "Storgata", "Storgate", "Stor", "Øya", "Ørje", "Østre", "瀬田", "瀬");
+    Bytes.Out out = new Bytes.Out();
+    Shards.strs(out, strings);
+    assertEquals(strings, Shards.strs(new Bytes.In(out.bytes()), strings.size()));
+  }
+
+  @Test
   void testNumberShardRoundTrip() {
+    List<String> numbers = List.of("", "A", "0", "01", "1", "2", "2A", "2 B", "3-5", "3;4", "10", "10", "7", "١٢",
+      "12345678901", "999999999", "1000000000", "4294967296");
+    List<Shards.HouseNumber> houses = new ArrayList<>();
+    for (int i = 0; i < numbers.size(); i++) {
+      houses.add(new Shards.HouseNumber(numbers.get(i), p(1_074_957 + i, 5_991_118 - i)));
+    }
     var shard = new Shards.NumberShard(new Cells.Cell(15, 17_390, 9_525), List.of(
-      new Shards.NumberEntry("Karl Johans gate", 3143244, List.of(new Shards.HouseNumber("1", p(1_074_957, 5_991_118)),
-        new Shards.HouseNumber("22", p(1_074_033, 5_991_321)))),
-      new Shards.NumberEntry("Ærøgade", 0, List.of(new Shards.HouseNumber("12 B", p(-1, -1))))));
+      new Shards.NumberEntry("Karl Johans gate", 3143244, houses),
+      new Shards.NumberEntry("Karl Johans gate", 0, List.of(new Shards.HouseNumber("1", p(-1, -1)))),
+      new Shards.NumberEntry("Ærøgade", 0, List.of(new Shards.HouseNumber("12 B", p(-1, -1)))),
+      new Shards.NumberEntry("Ærøvej", 0, List.of())));
     assertEquals(shard, Shards.decodeNumbers(Shards.encode(shard)));
   }
 
   @Test
-  void testTownBucketRoundTrip() {
-    var bucket = new Shards.TownBucket(41, List.of(
-      new Shards.Town("Tromsø", "NO", "56", 41915, 3133880, p(1_895_510, 6_964_890)),
-      new Shards.Town("Romsa", "", "", 0, 1, p(-17_999_999, -8_999_999))),
-      List.of(new Shards.TownKey("romsa", 0), new Shards.TownKey("romsa", 1), new Shards.TownKey("tromso", 0)));
-    assertEquals(bucket, Shards.decodeTowns(Shards.encode(bucket)));
+  void testHouseNumbersAsDifferences() {
+    Bytes.Out out = new Bytes.Out();
+    long last = Shards.writeNumber(out, "2", 0);
+    last = Shards.writeNumber(out, "2A", last);
+    last = Shards.writeNumber(out, "10", last);
+    last = Shards.writeNumber(out, "07", last);
+    Shards.writeNumber(out, "9", last);
+    // 2 = 0 + 2, no rest: 1 + 2·2; 2A: 1 + 2·0 + 1, "A"; 10: 1 + 2·8; 07: verbatim; 9 is below 10: verbatim
+    assertArrayEquals(new byte[]{5, 2, 1, 'A', 17, 0, 2, '0', '7', 0, 1, '9'}, out.bytes());
   }
 
   @Test

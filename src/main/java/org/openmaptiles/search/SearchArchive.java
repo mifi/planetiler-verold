@@ -4,9 +4,14 @@ import com.carrotsearch.hppc.LongArrayList;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onthegomap.planetiler.config.Arguments;
 import com.onthegomap.planetiler.pmtiles.Pmtiles;
+import com.onthegomap.planetiler.reader.osm.OsmBlockSource;
+import com.onthegomap.planetiler.reader.osm.OsmInputFile;
 import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -23,44 +28,42 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Supplier;
+import java.util.zip.GZIPInputStream;
 
 /**
- * Builds {@code search.pmtiles}, the static street and address search, from an OpenStreetMap file and GeoNames'
- * cities500: a name layer (streets, the names addresses use, squares and places below town, with points and town
- * labels), a number layer (the house numbers of each street with their positions) and a towns index, each layer at a
- * fixed zoom with one directory entry per quadtree cell. The format is docs/search-format.md.
+ * Builds {@code search.pmtiles}, the static street and address search, from an OpenStreetMap file, GeoNames' cities500
+ * and first-level regions, and QRank: a name layer (streets, the names addresses use, squares and places, with points,
+ * labels and number refs), a number layer (the house numbers of each street with their positions), each at a fixed zoom
+ * with one directory entry per quadtree cell, and a word index (every entry, town, POI and postcode by the words of its
+ * name, in numbered buckets). The format is docs/search-format.md.
  * <p>
  * {@code java -cp planetiler-openmaptiles-*-with-deps.jar org.openmaptiles.search.SearchArchive
- * --osm-path=planet.osm.pbf --cities=cities500.txt --output=search.pmtiles --tmpdir=tmp}
+ * --osm-path=planet.osm.pbf --cities=cities500.txt --admin1=admin1CodesASCII.txt --qrank=qrank.csv.gz
+ * --output=search.pmtiles --tmpdir=tmp}
  */
 public final class SearchArchive {
-  /** How far a suburb or village labels a street. */
+  /** How far a suburb or village labels an entry. */
   private static final double LABEL_KM = 5;
+  static final int NAME_ZOOM = 14, NUMBER_ZOOM = 15, WORD_ZOOM = 9;
   private static final ObjectMapper JSON = new ObjectMapper();
 
   private final Towns towns;
-  private final int nameZoom, numberZoom, townsZoom;
   private final long target;
-  /** A towns bucket's gzipped size at most, unless one key's towns alone are more. */
-  private final long bucketBytes;
   private final double nameWeight, numberWeight;
   private final long alternatesFrom;
   private final Path tmp;
   private final Map<Long, List<Extract.LabelPlace>> labelGrid = new HashMap<>();
   private static final double LABEL_CELL = 0.05;
   private static final int LABEL_COLUMNS = (int) Math.round(360 / LABEL_CELL);
-  /** The archive's entries: tile id, offset in its layer's data file, length, run length; and per layer stats. */
+  /** The archive's entries: tile id, offset in its layer's data file, length, run length; by layer. */
   private final Map<Integer, List<long[]>> entries = new TreeMap<>();
-  private final Map<Integer, LongArrayList> sizes = new TreeMap<>();
+  /** The number cells, in tile id order: their first tile ids and the ids after their last. */
+  private long[] numberFirst = new long[0], numberEnd = new long[0];
 
-  SearchArchive(Towns towns, int nameZoom, int numberZoom, int townsZoom, long target, long bucketBytes,
-    double nameWeight, double numberWeight, long alternatesFrom, Path tmp) {
-    this.bucketBytes = bucketBytes;
+  SearchArchive(Towns towns, long target, double nameWeight, double numberWeight, long alternatesFrom, Path tmp) {
     this.alternatesFrom = alternatesFrom;
     this.towns = towns;
-    this.nameZoom = nameZoom;
-    this.numberZoom = numberZoom;
-    this.townsZoom = townsZoom;
     this.target = target;
     this.nameWeight = nameWeight;
     this.numberWeight = numberWeight;
@@ -74,12 +77,23 @@ public final class SearchArchive {
   /** Builds the archive the arguments say; whatever happens, leaves nothing of its own in the temp directory. */
   static void run(Arguments arguments) throws Exception {
     Path osm = arguments.inputFile("osm_path", "the OpenStreetMap .osm.pbf to read", null);
+    run(arguments, osm.getFileName().toString(), () -> OsmInputFile.readFrom(osm));
+  }
+
+  /** Builds the archive from the blocks {@code file} gives, each time it is asked (once a pass). */
+  static void run(Arguments arguments, String source, Supplier<OsmBlockSource> file) throws Exception {
     Path cities = arguments.inputFile("cities", "GeoNames' cities500.txt (unzipped)", null);
+    Path admin1 = arguments.file("admin1", "GeoNames' admin1CodesASCII.txt, the towns' regions", null);
+    Path qrank = arguments.file("qrank", "QRank's qrank.csv.gz, the POIs' importance", null);
     Path output = arguments.file("output", "the search archive to write", Path.of("search.pmtiles"));
     Path tmp = arguments.file("tmpdir", "where the sorts and the ways wait", Path.of("tmp-search"));
     int threads = arguments.getInteger("threads", "threads reading the OpenStreetMap file", 4);
     long target = arguments.getLong("shard_bytes", "a name or number shard's gzipped size to aim at", 100_000);
-    long bucketBytes = arguments.getLong("bucket_bytes", "a towns bucket's gzipped size at most", 100_000);
+    long wordBytes = arguments.getLong("word_bytes", "a word bucket's gzipped size at most", 64_000);
+    int most = arguments.getInteger("word_most", "the most entries a word lists", 2000);
+    int top = arguments.getInteger("word_top", "the entries a split bucket keeps for its prefix", 200);
+    double wordPlan = arguments.getDouble("word_plan", "a word bucket's gzipped size planned as a share of its raw",
+      0.31);
     long sortBytes = arguments.getLong("sort_chunk_bytes", "how much a sort holds in memory", 512L << 20);
     double nameWeight = arguments.getDouble("name_weight", "gzipped bytes a name record is planned at", 6.5);
     double numberWeight = arguments.getDouble("number_weight", "gzipped bytes an address is planned at", 4.2);
@@ -90,33 +104,64 @@ public final class SearchArchive {
     long t0 = System.nanoTime();
     try (
       KeySort names = new KeySort(tmp, "names", sortBytes);
-      KeySort numbers = new KeySort(tmp, "numbers", sortBytes)
+      KeySort numbers = new KeySort(tmp, "numbers", sortBytes);
+      KeySort postcodes = new KeySort(tmp, "postcodes", sortBytes);
+      KeySort parts = new KeySort(tmp, "parts", sortBytes);
+      KeySort keys = new KeySort(tmp, "keys", sortBytes)
     ) {
-      Towns towns = Towns.load(cities);
-      SearchArchive build = new SearchArchive(towns, 14, 15, 8, target, bucketBytes, nameWeight, numberWeight,
-        alternatesFrom, tmp);
-      Extract extract = new Extract(names, numbers, build.nameZoom, build.numberZoom);
-      extract.run(osm, tmp, threads);
-      log(t0,
-        "extracted: %d name records, %d addresses, %d suburbs and villages (%d from nodes, %d from ways, %d ways" +
-          " missing nodes)",
-        names.count(), numbers.count(), extract.labels.size(), extract.nodes.get(),
-        extract.ways.get(), extract.missing.get());
+      Towns towns = Towns.load(cities, admin1);
+      SearchArchive build = new SearchArchive(towns, target, nameWeight, numberWeight, alternatesFrom, tmp);
+      Extract extract = new Extract(names, numbers, parts, towns, NAME_ZOOM, NUMBER_ZOOM);
+      extract.run(file, tmp, threads);
+      log(t0, "extracted: %d name records, %d addresses, %d POIs (%d relations), %d suburbs and villages (%d from" +
+        " nodes, %d from ways; %d places a town stands for; %d ways and relations missing nodes)", names.count(),
+        numbers.count(), extract.pois.get(), extract.relationCount.get(), extract.labels.size(), extract.nodes.get(),
+        extract.ways.get(), extract.placesTowns.get(), extract.missing.get());
       build.indexLabels(extract.labels);
+      build.townParts(parts);
       numbers.finish();
-      build.numbers(numbers, names);
+      build.numbers(numbers, names, postcodes);
       log(t0, "numbers: %d shards; sort on disk %d MB", build.entries.get(Shards.NUMBERS).size(),
         numbers.diskBytes() >> 20);
+      numbers.close();
+      postcodes.finish();
+      long postcodeCount = build.postcodes(postcodes, parts);
+      postcodes.close();
+      log(t0, "postcodes: %d", postcodeCount);
       names.finish();
-      build.names(names);
+      build.names(names, parts);
       log(t0, "names: %d shards", build.entries.get(Shards.NAMES).size());
-      List<String> firstKeys = build.towns();
-      log(t0, "towns: %d buckets", firstKeys.size());
-      build.write(output, osm.getFileName().toString(), firstKeys);
+      names.close();
+      long[][] ranks = qrank(qrank, extract.qids);
+      log(t0, "qrank: %d of %d POI ids listed", Arrays.stream(ranks[1]).filter(r -> r > 0).count(), ranks[0].length);
+      parts.finish();
+      WordIndex words = new WordIndex(towns, build::numberCell, most, top, wordBytes, wordPlan, tmp);
+      words.merge(parts, keys, qid -> {
+        int i = Arrays.binarySearch(ranks[0], qid);
+        return i < 0 ? 0 : ranks[1][i];
+      });
+      parts.close();
+      keys.finish();
+      log(t0, "word index entries %s (kinds 0-6); keys sort on disk %d MB", words.entriesByKind,
+        keys.diskBytes() >> 20);
+      words.plan(keys);
+      log(t0, "keys %d, listed %d, cut %d, longest %s (%d); %d bucket keys planned", words.keyCount, words.listed,
+        words.cutKeys, words.longestKey, words.longest, words.buckets.size());
+      words.build(keys);
+      keys.close();
+      log(t0, "word buckets %d, entry copies %d, most entries in a bucket %d; gzipped %.3f of the bytes planned",
+        words.buckets.size(), words.copies, words.bucketEntriesMost, (double) words.gzippedBytes / words.plannedBytes);
+      if (words.buckets.size() + 1 > Cells.numberedTiles(WORD_ZOOM)) {
+        throw new IllegalStateException(words.buckets.size() + " word buckets do not fit z" + WORD_ZOOM);
+      }
+      try (DataFile data = build.new DataFile(tmp.resolve("words.data"), Shards.WORDS)) {
+        words.tiles((index, gz) -> data.add(Cells.numbered(WORD_ZOOM, index), 1, gz));
+      }
+      build.write(output, source, words.buckets.size(), most, top);
       log(t0, "wrote %s, %d bytes", output, Files.size(output));
     } finally {
-      for (String file : List.of("ways.bin", "towns.data", "names.data", "numbers.data")) {
-        Files.deleteIfExists(tmp.resolve(file));
+      for (String name : List.of("ways.bin", "words.bodies", "words.data", "names.data", "numbers.data")) {
+        Files.deleteIfExists(tmp.resolve(name));
       }
       if (madeTmp) {
         try (var left = Files.list(tmp)) {
@@ -129,15 +174,49 @@ public final class SearchArchive {
   }
 
   private static void log(long t0, String format, Object... args) {
-    System.err.printf(Locale.ROOT, "%6.1fs %s%n", (System.nanoTime() - t0) / 1e9, String.format(Locale.ROOT, format,
-      args));
+    Runtime rt = Runtime.getRuntime();
+    System.err.printf(Locale.ROOT, "%6.1fs %5d MB %s%n", (System.nanoTime() - t0) / 1e9,
+      (rt.totalMemory() - rt.freeMemory()) >> 20, String.format(Locale.ROOT, format, args));
+  }
+
+  /** QRank's ranks of the POIs' Wikidata ids: the ids sorted, and each one's rank (0 if not listed). */
+  static long[][] qrank(Path file, List<long[]> qids) throws IOException {
+    LongArrayList all = new LongArrayList();
+    qids.forEach(all::add);
+    long[] ids = all.toArray();
+    Arrays.sort(ids);
+    int n = 0;
+    for (int i = 0; i < ids.length; i++) {
+      if (i == 0 || ids[i] != ids[i - 1]) {
+        ids[n++] = ids[i];
+      }
+    }
+    ids = Arrays.copyOf(ids, n);
+    long[] ranks = new long[n];
+    if (file != null && n > 0) {
+      try (
+        var in = new BufferedReader(new InputStreamReader(new GZIPInputStream(Files.newInputStream(file), 1 << 16),
+          StandardCharsets.UTF_8))
+      ) {
+        for (String line; (line = in.readLine()) != null;) {
+          int comma = line.indexOf(',');
+          if (comma > 1 && line.charAt(0) == 'Q' && Shards.leadingDigits(line.substring(1, comma)) == comma - 1) {
+            int i = Arrays.binarySearch(ids, Long.parseLong(line.substring(1, comma)));
+            if (i >= 0) {
+              ranks[i] = Extract.wholeNumber(line.substring(comma + 1).strip());
+            }
+          }
+        }
+      }
+    }
+    return new long[][]{ids, ranks};
   }
 
   // ---- reading the records back ----
 
   /** A name record: a street, square or place from the file, or a group of addresses from the number layer. */
   record NameRecord(int kind, String type, String name, List<String> aliases, int town, long count,
-    Map<String, Long> cities, int lon5, int lat5) {
+    Map<String, Long> cities, long population, long qid, int lon5, int lat5) {
 
     static NameRecord parse(byte[] v) {
       Bytes.In in = new Bytes.In(v);
@@ -153,15 +232,15 @@ public final class SearchArchive {
       for (int i = in.ui(); i > 0; i--) {
         cities.put(in.str(), in.u());
       }
-      return new NameRecord(kind, type, name, aliases, town, count, cities, in.i32(), in.i32());
+      return new NameRecord(kind, type, name, aliases, town, count, cities, in.u(), in.u(), in.i32(), in.i32());
     }
   }
 
-  /** An address record: its number, the street or place it is filed under, its city, its position. */
-  record Address(String number, String name, String city, int lon5, int lat5) {
+  /** An address record: its number, the street or place it is filed under ("" none), city, postcode, position. */
+  record Address(String number, String name, String city, String postcode, int lon5, int lat5) {
     static Address parse(byte[] v) {
       Bytes.In in = new Bytes.In(v);
-      return new Address(in.str(), in.str(), in.str(), in.i32(), in.i32());
+      return new Address(in.str(), in.str(), in.str(), in.str(), in.i32(), in.i32());
     }
   }
 
@@ -227,9 +306,35 @@ public final class SearchArchive {
     return gz.length > target * 5 / 4 && cell.z() < zoom;
   }
 
+  // ---- towns ----
+
+  /** Every town as a word-index part: its own first label, found by its ASCII name and, if large, its alternates. */
+  private void townParts(KeySort parts) {
+    for (int i = 0; i < towns.size(); i++) {
+      WordIndex.Part p = new WordIndex.Part();
+      p.kind = Shards.TOWN;
+      p.type = towns.feature[i];
+      p.name = towns.name[i];
+      Set<String> aliases = new LinkedHashSet<>();
+      aliases.add(towns.ascii[i]);
+      if (towns.population[i] >= alternatesFrom) {
+        for (String alt : towns.alternates[i].split(",")) {
+          aliases.add(alt.strip());
+        }
+      }
+      aliases.remove("");
+      aliases.remove(p.name);
+      p.aliases.addAll(aliases);
+      p.town = i;
+      p.population = towns.population[i];
+      p.points.add(new Shards.Point(towns.lon5[i], towns.lat5[i]));
+      WordIndex.add(parts, p);
+    }
+  }
+
   // ---- the number layer ----
 
-  /** The addresses of one name (folded) around one town in one number cell. */
+  /** The addresses of one name (nameKey) around one town in one number cell. */
   private static final class Group {
     final int town;
     final List<Address> addresses = new ArrayList<>();
@@ -243,9 +348,7 @@ public final class SearchArchive {
 
     /** Its name: the spelling most of its addresses use (the first in order when as many use each). */
     String name() {
-      return name != null ? name : (name = spellings.entrySet().stream()
-        .min(Comparator.comparing((Map.Entry<String, Long> e) -> -e.getValue()).thenComparing(Map.Entry::getKey))
-        .orElseThrow().getKey());
+      return name != null ? name : (name = mostCommon(spellings));
     }
 
     /** The address nearest the group's mean: a point in the number cell, which the name entry refers to it by. */
@@ -259,23 +362,48 @@ public final class SearchArchive {
     }
   }
 
+  /** The text counted most (the first in order when as many are each). */
+  private static String mostCommon(Map<String, Long> counts) {
+    return counts.entrySet().stream()
+      .min(Comparator.comparing((Map.Entry<String, Long> e) -> -e.getValue()).thenComparing(Map.Entry::getKey))
+      .map(Map.Entry::getKey).orElse(null);
+  }
+
   private long geonameId(int town) {
     return town < 0 ? 0 : towns.id[town];
   }
 
-  private void numbers(KeySort numbers, KeySort names) throws IOException {
+  private void numbers(KeySort numbers, KeySort names, KeySort postcodes) throws IOException {
     try (DataFile data = new DataFile(tmp.resolve("numbers.data"), Shards.NUMBERS)) {
-      eachCell(numbers, numberZoom, numberWeight, (cell, items) -> numberCell(cell, items, data, names));
+      eachCell(numbers, NUMBER_ZOOM, numberWeight, (cell, items) -> numberCell(cell, items, data, names, postcodes));
     }
+    List<long[]> cells = entries.get(Shards.NUMBERS);
+    numberFirst = cells.stream().mapToLong(e -> e[0]).toArray();
+    numberEnd = cells.stream().mapToLong(e -> e[0] + e[3]).toArray();
   }
 
-  private void numberCell(Cells.Cell cell, List<KeySort.Item> items, DataFile data, KeySort names)
+  /** The index of the number cell a position is in, or -1. */
+  int numberCell(int lon5, int lat5) {
+    long id = Cells.tileIdAt(lon5, lat5, NUMBER_ZOOM);
+    int i = Arrays.binarySearch(numberFirst, id);
+    i = i >= 0 ? i : -i - 2;
+    return i >= 0 && id < numberEnd[i] ? i : -1;
+  }
+
+  private void numberCell(Cells.Cell cell, List<KeySort.Item> items, DataFile data, KeySort names, KeySort postcodes)
     throws IOException {
     Map<String, Group> groups = new HashMap<>();
+    List<Address> addresses = new ArrayList<>(items.size());
+    int[] townOf = new int[items.size()];
     for (KeySort.Item item : items) {
       Address a = Address.parse(item.value());
       int town = towns.nearest(a.lon5(), a.lat5());
-      Group g = groups.computeIfAbsent(Fold.folded(a.name()) + '\0' + town, k -> new Group(town));
+      townOf[addresses.size()] = town;
+      addresses.add(a);
+      if (a.name().isEmpty()) {
+        continue;
+      }
+      Group g = groups.computeIfAbsent(Fold.nameKey(a.name()) + '\0' + town, k -> new Group(town));
       g.addresses.add(a);
       g.spellings.merge(a.name(), 1L, Long::sum);
       if (!a.city().isEmpty()) {
@@ -283,7 +411,7 @@ public final class SearchArchive {
       }
     }
     List<Group> sorted = new ArrayList<>(groups.values());
-    sorted.sort(Comparator.comparing((Group g) -> Fold.folded(g.name())).thenComparing(Group::name)
+    sorted.sort(Comparator.comparing((Group g) -> Fold.nameKey(g.name())).thenComparing(Group::name)
       .thenComparingLong(g -> geonameId(g.town)));
     List<Shards.NumberEntry> entries = new ArrayList<>();
     for (Group g : sorted) {
@@ -293,18 +421,85 @@ public final class SearchArchive {
         .map(a -> new Shards.HouseNumber(a.number(), new Shards.Point(a.lon5(), a.lat5()))).toList()));
     }
     byte[] gz = Shards.gzip(Shards.encode(new Shards.NumberShard(cell, entries)));
-    if (tooBig(gz, cell, numberZoom)) {
-      for (var kid : split(cell, items, numberZoom)) {
-        numberCell(kid.getKey(), kid.getValue(), data, names);
+    if (tooBig(gz, cell, NUMBER_ZOOM)) {
+      for (var kid : split(cell, items, NUMBER_ZOOM)) {
+        numberCell(kid.getKey(), kid.getValue(), data, names, postcodes);
       }
       return;
     }
-    data.add(cell, numberZoom, gz);
+    if (!entries.isEmpty()) {
+      data.add(cell, NUMBER_ZOOM, gz);
+    }
     for (Group g : sorted) {
       Address middle = g.middle();
-      names.add(Cells.tileIdAt(middle.lon5(), middle.lat5(), nameZoom), Extract.withPoint(
-        Extract.nameRecord(Shards.ADDRESS, "", g.name(), List.of(), g.town + 1, g.addresses.size(), g.cities),
+      names.add(Cells.tileIdAt(middle.lon5(), middle.lat5(), NAME_ZOOM), Extract.withPoint(
+        Extract.nameRecord(Shards.ADDRESS, "", g.name(), List.of(), g.town + 1, g.addresses.size(), g.cities, 0, 0),
         middle.lon5(), middle.lat5()));
+    }
+    for (int i = 0; i < addresses.size(); i++) {
+      Address a = addresses.get(i);
+      if (!a.postcode().isEmpty()) {
+        String key = Fold.nameKey(a.postcode());
+        postcodes.add(WordIndex.hash(key), new Bytes.Out().str(key)
+          .str(townOf[i] < 0 ? "" : towns.country[townOf[i]]).str(a.postcode()).str(a.city()).i32(a.lon5())
+          .i32(a.lat5()).bytes());
+      }
+    }
+  }
+
+  // ---- postcodes ----
+
+  /**
+   * One word-index part per postcode (nameKey) and country: the spelling most of its addresses use, at the address
+   * nearest their mean, labelled with the nearest town; its numbers how many addresses carry it.
+   */
+  private long postcodes(KeySort postcodes, KeySort parts) {
+    long count = 0;
+    String group = null;
+    Map<String, Long> spellings = new HashMap<>();
+    LongArrayList points = new LongArrayList();
+    Iterator<KeySort.Item> it = postcodes.iterator();
+    while (true) {
+      KeySort.Item item = it.hasNext() ? it.next() : null;
+      Bytes.In in = item == null ? null : new Bytes.In(item.value());
+      String id = in == null ? null : in.str() + '\0' + in.str();
+      if (group != null && !group.equals(id) && !points.isEmpty()) {
+        double lon = 0, lat = 0;
+        for (int i = 0; i < points.size(); i++) {
+          lon += (int) (points.get(i) >> 32);
+          lat += (int) points.get(i);
+        }
+        lon /= points.size();
+        lat /= points.size();
+        long best = points.get(0);
+        double bestD = Double.MAX_VALUE;
+        for (int i = 0; i < points.size(); i++) {
+          long p = points.get(i);
+          double d = Math.hypot((int) (p >> 32) - lon, (int) p - lat);
+          if (d < bestD) {
+            bestD = d;
+            best = p;
+          }
+        }
+        WordIndex.Part p = new WordIndex.Part();
+        p.kind = Shards.POSTCODE;
+        p.type = "postcode";
+        p.name = mostCommon(spellings);
+        p.points.add(new Shards.Point((int) (best >> 32), (int) best));
+        p.town = towns.nearest((int) (best >> 32), (int) best);
+        p.numbers = points.size();
+        WordIndex.add(parts, p);
+        count++;
+        spellings.clear();
+        points.clear();
+      }
+      if (item == null) {
+        return count;
+      }
+      group = id;
+      spellings.merge(in.str(), 1L, Long::sum);
+      in.str();
+      points.add(((long) in.i32() << 32) | (in.i32() & 0xFFFFFFFFL));
     }
   }
 
@@ -363,10 +558,9 @@ public final class SearchArchive {
     final Set<String> aliases = new LinkedHashSet<>();
     final List<Shards.Point> points = new ArrayList<>();
     final Set<Long> pointCells = new HashSet<>();
-    /** Where its numbers are: a point in the number cell, and the town the number entry there is filed under. */
-    final List<long[]> refs = new ArrayList<>();
+    final List<WordIndex.Ref> refs = new ArrayList<>();
     final Map<String, Long> cities = new LinkedHashMap<>();
-    long numbers = 0;
+    long numbers = 0, population = 0, qid = 0;
 
     Entry(String name, int kind, String type, int town) {
       this.name = name;
@@ -383,13 +577,13 @@ public final class SearchArchive {
     }
   }
 
-  private void names(KeySort names) throws IOException {
+  private void names(KeySort names, KeySort parts) throws IOException {
     try (DataFile data = new DataFile(tmp.resolve("names.data"), Shards.NAMES)) {
-      eachCell(names, nameZoom, nameWeight, (cell, items) -> nameCell(cell, items, data));
+      eachCell(names, NAME_ZOOM, nameWeight, (cell, items) -> nameCell(cell, items, data, parts));
     }
   }
 
-  private void nameCell(Cells.Cell cell, List<KeySort.Item> items, DataFile data) throws IOException {
+  private void nameCell(Cells.Cell cell, List<KeySort.Item> items, DataFile data, KeySort parts) throws IOException {
     Map<String, Entry> byKey = new LinkedHashMap<>();
     List<NameRecord> groups = new ArrayList<>();
     for (KeySort.Item item : items) {
@@ -399,20 +593,21 @@ public final class SearchArchive {
         continue;
       }
       int town = towns.nearest(r.lon5(), r.lat5());
-      String key = Fold.folded(r.name());
-      Entry e = byKey.computeIfAbsent(r.kind() + "\0" + key + "\0" + town,
+      Entry e = byKey.computeIfAbsent(r.kind() + "\0" + Fold.nameKey(r.name()) + "\0" + town,
         k -> new Entry(r.name(), r.kind(), r.type(), town));
       e.point(r.lon5(), r.lat5());
       e.aliases.addAll(r.aliases());
+      e.population = Math.max(e.population, r.population());
+      e.qid = Math.max(e.qid, r.qid());
       // a street is called what the most important of its ways is
       if (r.kind() == Shards.STREET && Extract.STREETS.indexOf(r.type()) < Extract.STREETS.indexOf(e.type)) {
         e.type = r.type();
       }
     }
-    // a group of addresses joins the street, else square, else place of its folded name and town in this cell, else
-    // makes an address entry of that name and town; a client merges across shards (docs/search-format.md)
+    // a group of addresses joins the street, else square, else place of its name and town in this cell, else makes
+    // an address entry of that name and town; a client merges across shards (docs/search-format.md)
     for (NameRecord g : groups) {
-      String key = Fold.folded(g.name());
+      String key = Fold.nameKey(g.name());
       Entry e = null;
       for (int kind : new int[]{Shards.STREET, Shards.SQUARE, Shards.PLACE}) {
         e = e != null ? e : byKey.get(kind + "\0" + key + "\0" + g.town());
@@ -423,154 +618,83 @@ public final class SearchArchive {
         e.point(g.lon5(), g.lat5());
       }
       e.numbers += g.count();
-      e.refs.add(new long[]{g.lon5(), g.lat5(), g.town(), g.count()});
+      e.refs.add(new WordIndex.Ref(new Shards.Point(g.lon5(), g.lat5()), g.town(), g.count()));
       Entry into = e;
       g.cities().forEach((city, n) -> into.cities.merge(city, n, Long::sum));
     }
     List<Entry> list = new ArrayList<>(byKey.values());
-    list.sort(Comparator.comparing((Entry e) -> Fold.folded(e.name)).thenComparing(e -> e.name)
+    list.sort(Comparator.comparing((Entry e) -> Fold.nameKey(e.name)).thenComparing(e -> e.name)
       .thenComparingInt(e -> e.kind).thenComparingLong(e -> geonameId(e.town)));
     Map<Shards.Label, Integer> labels = new LinkedHashMap<>();
-    List<Shards.NameEntry> entries = new ArrayList<>(list.size());
+    List<Shards.Entry> entries = new ArrayList<>(list.size());
     for (Entry e : list) {
-      List<Integer> mine = new ArrayList<>(3);
-      List<String> said = new ArrayList<>(3);
-      if (e.town >= 0) {
-        mine.add(labels.computeIfAbsent(new Shards.Label(towns.name[e.town], towns.id[e.town]), k -> labels.size()));
-        said.add(Fold.folded(towns.name[e.town]));
-      }
-      String city = null;
-      for (var c : e.cities.entrySet()) {
-        if (city == null || c.getValue() > e.cities.get(city) ||
-          (c.getValue().equals(e.cities.get(city)) && c.getKey().compareTo(city) < 0)) {
-          city = c.getKey();
-        }
-      }
-      if (city != null && !said.contains(Fold.folded(city))) {
-        mine.add(labels.computeIfAbsent(new Shards.Label(city, 0), k -> labels.size()));
-        said.add(Fold.folded(city));
-      }
-      Shards.Point at = e.points.getFirst();
-      String place = nearestLabel(at.lon5(), at.lat5());
-      if (place != null && !said.contains(Fold.folded(place)) && !Fold.folded(place).equals(Fold.folded(e.name))) {
-        mine.add(labels.computeIfAbsent(new Shards.Label(place, 0), k -> labels.size()));
-      }
-      e.refs.sort(Comparator.<long[]>comparingLong(r -> r[0]).thenComparingLong(r -> r[1]));
-      List<Shards.NumberRef> refs = new ArrayList<>(e.refs.size());
-      for (long[] r : e.refs) {
-        int town = (int) r[2];
-        refs.add(new Shards.NumberRef(new Shards.Point((int) r[0], (int) r[1]), labels.computeIfAbsent(
-          new Shards.Label(town < 0 ? "" : towns.name[town], geonameId(town)), k -> labels.size()), r[3]));
-      }
-      entries.add(new Shards.NameEntry(e.name, e.kind, e.type, List.copyOf(e.aliases), mine, e.numbers, refs,
-        e.points));
+      entries.add(shardEntry(e, labels));
     }
     byte[] gz = Shards.gzip(Shards.encode(new Shards.NameShard(cell, List.copyOf(labels.keySet()), entries)));
-    if (tooBig(gz, cell, nameZoom)) {
-      for (var kid : split(cell, items, nameZoom)) {
-        nameCell(kid.getKey(), kid.getValue(), data);
+    if (tooBig(gz, cell, NAME_ZOOM)) {
+      for (var kid : split(cell, items, NAME_ZOOM)) {
+        nameCell(kid.getKey(), kid.getValue(), data, parts);
       }
       return;
     }
-    data.add(cell, nameZoom, gz);
+    data.add(cell, NAME_ZOOM, gz);
+    for (Entry e : list) {
+      WordIndex.Part p = new WordIndex.Part();
+      p.name = e.name;
+      p.kind = e.kind;
+      p.type = e.type;
+      p.aliases.addAll(e.aliases);
+      p.town = e.town;
+      p.qid = e.qid;
+      p.population = e.population;
+      p.numbers = e.numbers;
+      p.points.addAll(e.points);
+      p.refs.addAll(e.refs);
+      WordIndex.add(parts, p);
+    }
   }
 
-  // ---- the towns index ----
-
-  /** Writes the towns buckets; returns each one's first key. */
-  private List<String> towns() throws IOException {
-    record Row(String key, int town) {}
-    List<Row> rows = new ArrayList<>();
-    for (int i = 0; i < towns.size(); i++) {
-      Set<String> keys = new LinkedHashSet<>();
-      keys.add(Fold.folded(towns.name[i]));
-      keys.add(Fold.folded(towns.ascii[i]));
-      if (towns.population[i] >= alternatesFrom) {
-        for (String alt : towns.alternates[i].split(",")) {
-          keys.add(Fold.folded(alt.strip()));
-        }
-      }
-      keys.remove("");
-      for (String k : keys) {
-        rows.add(new Row(k, i));
-      }
+  /**
+   * An entry as a name shard holds it: labels (its town, the most common {@code addr:city} of its addresses, the
+   * nearest suburb or village, each if it says something new), refs at its first point where that is in their number
+   * cell, importance and population.
+   */
+  private Shards.Entry shardEntry(Entry e, Map<Shards.Label, Integer> labels) {
+    List<Integer> mine = new ArrayList<>(3);
+    List<String> said = new ArrayList<>(3);
+    String country = e.town < 0 ? "" : towns.country[e.town];
+    if (e.town >= 0) {
+      mine.add(labels.computeIfAbsent(towns.label(e.town), k -> labels.size()));
+      said.add(towns.key[e.town]);
     }
-    rows.sort(Comparator.comparing(Row::key).thenComparingLong(r -> -towns.population[r.town()])
-      .thenComparingInt(Row::town));
-    // a bucket is the most rows from its start, ending where a key does, whose bucket gzips to bucketBytes at most:
-    // found by doubling, then halving; a key's rows are never split, so a lookup's bucket holds all of its key
-    int[] keyEnds = new int[rows.size() + 1];
-    keyEnds[rows.size()] = rows.size();
-    for (int i = rows.size() - 1; i >= 0; i--) {
-      keyEnds[i] = i + 1 < rows.size() && rows.get(i + 1).key().equals(rows.get(i).key()) ? keyEnds[i + 1] : i + 1;
+    String city = mostCommon(e.cities);
+    if (city != null && !said.contains(Fold.nameKey(city))) {
+      mine.add(labels.computeIfAbsent(new Shards.Label(city, 0, country, null), k -> labels.size()));
+      said.add(Fold.nameKey(city));
     }
-    java.util.function.IntFunction<Integer> endAt = i -> i >= rows.size() ? rows.size() : keyEnds[Math.max(0, i - 1)];
-    List<String> first = new ArrayList<>();
-    List<byte[]> buckets = new ArrayList<>();
-    int start = 0;
-    while (start < rows.size()) {
-      int from = start, index = first.size();
-      java.util.function.IntFunction<byte[]> make = end -> bucket(
-        rows.subList(from, end).stream().mapToInt(Row::town).toArray(),
-        rows.subList(from, end).stream().map(Row::key).toList(), index);
-      int fits = keyEnds[start];
-      byte[] best = make.apply(fits);
-      int over = -1;
-      for (int step = 256; best.length <= bucketBytes && fits < rows.size(); step *= 2) {
-        int end = endAt.apply(start + step);
-        byte[] bigger = make.apply(end);
-        if (bigger.length > bucketBytes) {
-          over = end;
-          break;
-        }
-        best = bigger;
-        fits = end;
-      }
-      while (over > 0) {
-        int mid = endAt.apply((fits + over) / 2);
-        if (mid <= fits || mid >= over) {
-          break;
-        }
-        byte[] tried = make.apply(mid);
-        if (tried.length <= bucketBytes) {
-          best = tried;
-          fits = mid;
-        } else {
-          over = mid;
-        }
-      }
-      first.add(rows.get(start).key());
-      buckets.add(best);
-      start = fits;
+    Shards.Point at = e.points.getFirst();
+    String place = nearestLabel(at.lon5(), at.lat5());
+    if (place != null && !said.contains(Fold.nameKey(place)) && !Fold.nameKey(place).equals(Fold.nameKey(e.name))) {
+      mine.add(labels.computeIfAbsent(new Shards.Label(place, 0, country, null), k -> labels.size()));
     }
-    if (buckets.size() > Cells.numberedTiles(townsZoom)) {
-      throw new IllegalStateException(buckets.size() + " towns buckets do not fit z" + townsZoom);
+    e.refs.sort(Comparator.comparingInt((WordIndex.Ref r) -> r.point().lon5()).thenComparingInt(r -> r.point().lat5()));
+    int firstCell = numberCell(at.lon5(), at.lat5());
+    List<Shards.NumberRef> refs = new ArrayList<>(e.refs.size());
+    for (WordIndex.Ref r : e.refs) {
+      Shards.Point point = firstCell >= 0 && numberCell(r.point().lon5(), r.point().lat5()) == firstCell ? at :
+        r.point();
+      Shards.Label label = r.town() < 0 ? new Shards.Label("", 0, "", null) : towns.label(r.town());
+      refs.add(new Shards.NumberRef(point, labels.computeIfAbsent(label, k -> labels.size()), r.count()));
     }
-    try (DataFile data = new DataFile(tmp.resolve("towns.data"), Shards.TOWNS)) {
-      for (int i = 0; i < buckets.size(); i++) {
-        data.add(Cells.numbered(townsZoom, i), 1, buckets.get(i));
-      }
-    }
-    return first;
-  }
-
-  private byte[] bucket(int[] townOfRow, List<String> keys, int index) {
-    Map<Integer, Integer> local = new LinkedHashMap<>();
-    List<Shards.TownKey> rows = new ArrayList<>(keys.size());
-    for (int i = 0; i < keys.size(); i++) {
-      rows.add(new Shards.TownKey(keys.get(i), local.computeIfAbsent(townOfRow[i], k -> local.size())));
-    }
-    List<Shards.Town> list = new ArrayList<>(local.size());
-    for (int t : local.keySet()) {
-      list.add(new Shards.Town(towns.name[t], towns.country[t], towns.admin1[t], towns.population[t], towns.id[t],
-        new Shards.Point(towns.lon5[t], towns.lat5[t])));
-    }
-    return Shards.gzip(Shards.encode(new Shards.TownBucket(index, list, rows)));
+    int importance = WordIndex.importance(e.kind, e.type, e.population, 0, e.qid,
+      e.town < 0 ? 0 : towns.population[e.town], e.numbers);
+    return new Shards.Entry(e.name, e.kind, e.type, List.copyOf(e.aliases), mine, e.numbers, e.points, refs,
+      importance, e.population);
   }
 
   // ---- the archive ----
 
-  /** One layer's shards, written one after another to a file of their own, with their directory entries. */
+  /** One layer's tiles, written one after another to a file of their own, with their directory entries. */
   private final class DataFile implements AutoCloseable {
     final OutputStream out;
     final int layer;
@@ -580,7 +704,6 @@ public final class SearchArchive {
       this.out = new BufferedOutputStream(Files.newOutputStream(path), 1 << 20);
       this.layer = layer;
       entries.put(layer, new ArrayList<>());
-      sizes.put(layer, new LongArrayList());
     }
 
     void add(Cells.Cell cell, int zoom, byte[] gz) throws IOException {
@@ -590,7 +713,6 @@ public final class SearchArchive {
     void add(long tileId, long runLength, byte[] gz) throws IOException {
       out.write(gz);
       entries.get(layer).add(new long[]{tileId, offset, gz.length, runLength});
-      sizes.get(layer).add(gz.length);
       offset += gz.length;
     }
 
@@ -600,12 +722,12 @@ public final class SearchArchive {
     }
   }
 
-  private static final Map<Integer, String> LAYER_NAMES = Map.of(Shards.TOWNS, "towns", Shards.NAMES, "names",
+  private static final Map<Integer, String> LAYER_NAMES = Map.of(Shards.WORDS, "words", Shards.NAMES, "names",
     Shards.NUMBERS, "numbers");
 
-  private void write(Path output, String source, List<String> firstKeys) throws IOException {
-    // tile data: towns, names, numbers, which is tile id order (their zooms rise)
-    List<Integer> layers = List.of(Shards.TOWNS, Shards.NAMES, Shards.NUMBERS);
+  private void write(Path output, String source, int buckets, int most, int top) throws IOException {
+    // tile data: words, names, numbers, which is tile id order (their zooms rise)
+    List<Integer> layers = List.of(Shards.WORDS, Shards.NAMES, Shards.NUMBERS);
     List<Pmtiles.Entry> all = new ArrayList<>();
     long base = 0, addressed = 0;
     for (int layer : layers) {
@@ -619,22 +741,22 @@ public final class SearchArchive {
     long tileBytes = base;
     Directories dirs = directories(all);
     Map<String, Object> layerMeta = new LinkedHashMap<>();
-    layerMeta.put("names", ordered("zoom", nameZoom, "shards", entries.get(Shards.NAMES).size()));
-    layerMeta.put("numbers", ordered("zoom", numberZoom, "shards", entries.get(Shards.NUMBERS).size()));
-    layerMeta.put("towns", ordered("zoom", townsZoom, "buckets", firstKeys.size(), "first", firstKeys));
+    layerMeta.put("names", ordered("zoom", NAME_ZOOM, "shards", entries.get(Shards.NAMES).size()));
+    layerMeta.put("numbers", ordered("zoom", NUMBER_ZOOM, "shards", entries.get(Shards.NUMBERS).size()));
+    layerMeta.put("words", ordered("zoom", WORD_ZOOM, "buckets", buckets, "most", most, "top", top));
     Map<String, Object> meta = new LinkedHashMap<>();
     meta.put("name", "search");
     meta.put("imaginarium:search-format", Shards.FORMAT);
     meta.put("source", source);
     meta.put("built", LocalDate.now().toString());
-    meta.put("attribution", "© OpenStreetMap contributors (ODbL); towns: GeoNames (CC BY 4.0)");
+    meta.put("attribution", "© OpenStreetMap contributors (ODbL); towns and regions: GeoNames (CC BY 4.0)");
     meta.put("layers", layerMeta);
     byte[] metadata = Shards.gzip(JSON.writeValueAsBytes(meta));
     long rootOffset = 127, metaOffset = rootOffset + dirs.root.length, leafOffset = metaOffset + metadata.length,
       dataOffset = leafOffset + dirs.leaves.length;
     var header = new Pmtiles.Header((byte) 3, rootOffset, dirs.root.length, metaOffset, metadata.length, leafOffset,
       dirs.leaves.length, dataOffset, tileBytes, addressed, all.size(), all.size(), true, Pmtiles.Compression.GZIP,
-      Pmtiles.Compression.GZIP, Pmtiles.TileType.UNKNOWN, (byte) townsZoom, (byte) numberZoom, -1_800_000_000,
+      Pmtiles.Compression.GZIP, Pmtiles.TileType.UNKNOWN, (byte) WORD_ZOOM, (byte) NUMBER_ZOOM, -1_800_000_000,
       -850_511_287, 1_800_000_000, 850_511_287, (byte) 0, 0, 0);
     try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(output), 1 << 20)) {
       out.write(header.toBytes());
@@ -647,11 +769,12 @@ public final class SearchArchive {
     }
     for (int layer : layers) {
       Files.delete(tmp.resolve(LAYER_NAMES.get(layer) + ".data"));
-      long[] s = sizes.get(layer).toArray();
-      Arrays.sort(s);
+      long[] s = entries.get(layer).stream().mapToLong(e -> e[2]).sorted().toArray();
       long sum = Arrays.stream(s).sum();
-      System.err.printf(Locale.ROOT, "layer %-7s shards %6d bytes %,12d min %,7d p50 %,7d p90 %,7d max %,7d%n",
-        LAYER_NAMES.get(layer), s.length, sum, s[0], s[s.length / 2], s[s.length * 9 / 10], s[s.length - 1]);
+      if (s.length > 0) {
+        System.err.printf(Locale.ROOT, "layer %-7s tiles %6d bytes %,12d min %,7d p50 %,7d p90 %,7d max %,7d%n",
+          LAYER_NAMES.get(layer), s.length, sum, s[0], s[s.length / 2], s[s.length * 9 / 10], s[s.length - 1]);
+      }
     }
     System.err.printf(Locale.ROOT, "header 127, root directory %,d, metadata %,d, leaf directories %,d (%d leaves)%n",
       dirs.root.length, metadata.length, dirs.leaves.length, dirs.leafCount);
