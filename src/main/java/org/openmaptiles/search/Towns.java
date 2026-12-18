@@ -73,8 +73,17 @@ public final class Towns {
     return name.length;
   }
 
+  /** The grid's columns, round the world. */
+  private static final int COLUMNS = (int) Math.round(360 / CELL);
+
   private static int gx(double lon) {
-    return (int) Math.floor((lon + 180) / CELL);
+    return Math.floorMod((int) Math.floor((lon + 180) / CELL), COLUMNS);
+  }
+
+  /** The difference of two longitudes in 1e-5 degrees, the short way round (across the antimeridian if shorter). */
+  static int dLon5(int a, int b) {
+    int d = a - b;
+    return d > 18_000_000 ? d - 36_000_000 : d < -18_000_000 ? d + 36_000_000 : d;
   }
 
   private static int gy(double lat) {
@@ -92,16 +101,19 @@ public final class Towns {
     double bestD = Double.MAX_VALUE;
     for (int r = 0; r <= 80; r++) {
       for (int dx = -r; dx <= r; dx++) {
+        if (2 * Math.abs(dx) > COLUMNS) {
+          continue;
+        }
         for (int dy = -r; dy <= r; dy++) {
           if (Math.abs(dx) != r && Math.abs(dy) != r) {
             continue;
           }
-          List<Integer> here = grid.get(gridKey(x0 + dx, y0 + dy));
+          List<Integer> here = grid.get(gridKey(Math.floorMod(x0 + dx, COLUMNS), y0 + dy));
           if (here == null) {
             continue;
           }
           for (int i : here) {
-            double ddx = (this.lon5[i] - lon5) / 1e5 * cos, ddy = (this.lat5[i] - lat5) / 1e5,
+            double ddx = dLon5(this.lon5[i], lon5) / 1e5 * cos, ddy = (this.lat5[i] - lat5) / 1e5,
               d = ddx * ddx + ddy * ddy;
             if (d < bestD || (d == bestD && i < best)) {
               bestD = d;
