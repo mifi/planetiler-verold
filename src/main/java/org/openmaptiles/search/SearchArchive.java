@@ -34,8 +34,6 @@ import java.util.TreeMap;
  * --osm-path=planet.osm.pbf --cities=cities500.txt --output=search.pmtiles --tmpdir=tmp}
  */
 public final class SearchArchive {
-  /** A name entry's house numbers join a street of the same name this near when no street has its town too. */
-  private static final double JOIN_KM = 1;
   /** How far a suburb or village labels a street. */
   private static final double LABEL_KM = 5;
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -43,17 +41,21 @@ public final class SearchArchive {
   private final Towns towns;
   private final int nameZoom, numberZoom, townsZoom;
   private final long target;
+  /** A towns bucket's gzipped size at most, unless one key's towns alone are more. */
+  private final long bucketBytes;
   private final double nameWeight, numberWeight;
   private final long alternatesFrom;
   private final Path tmp;
   private final Map<Long, List<Extract.LabelPlace>> labelGrid = new HashMap<>();
   private static final double LABEL_CELL = 0.05;
+  private static final int LABEL_COLUMNS = (int) Math.round(360 / LABEL_CELL);
   /** The archive's entries: tile id, offset in its layer's data file, length, run length; and per layer stats. */
   private final Map<Integer, List<long[]>> entries = new TreeMap<>();
   private final Map<Integer, LongArrayList> sizes = new TreeMap<>();
 
-  SearchArchive(Towns towns, int nameZoom, int numberZoom, int townsZoom, long target, double nameWeight,
-    double numberWeight, long alternatesFrom, Path tmp) {
+  SearchArchive(Towns towns, int nameZoom, int numberZoom, int townsZoom, long target, long bucketBytes,
+    double nameWeight, double numberWeight, long alternatesFrom, Path tmp) {
+    this.bucketBytes = bucketBytes;
     this.alternatesFrom = alternatesFrom;
     this.towns = towns;
     this.nameZoom = nameZoom;
@@ -66,26 +68,33 @@ public final class SearchArchive {
   }
 
   public static void main(String[] args) throws Exception {
-    Arguments arguments = Arguments.fromArgs(args);
+    run(Arguments.fromArgs(args));
+  }
+
+  /** Builds the archive the arguments say; whatever happens, leaves nothing of its own in the temp directory. */
+  static void run(Arguments arguments) throws Exception {
     Path osm = arguments.inputFile("osm_path", "the OpenStreetMap .osm.pbf to read", null);
-    Path cities = arguments.inputFile("cities", "GeoNames' cities500.txt", null);
+    Path cities = arguments.inputFile("cities", "GeoNames' cities500.txt (unzipped)", null);
     Path output = arguments.file("output", "the search archive to write", Path.of("search.pmtiles"));
     Path tmp = arguments.file("tmpdir", "where the sorts and the ways wait", Path.of("tmp-search"));
     int threads = arguments.getInteger("threads", "threads reading the OpenStreetMap file", 4);
-    long target = arguments.getLong("shard_bytes", "a shard's gzipped size to aim at", 100_000);
+    long target = arguments.getLong("shard_bytes", "a name or number shard's gzipped size to aim at", 100_000);
+    long bucketBytes = arguments.getLong("bucket_bytes", "a towns bucket's gzipped size at most", 100_000);
     long sortBytes = arguments.getLong("sort_chunk_bytes", "how much a sort holds in memory", 512L << 20);
     double nameWeight = arguments.getDouble("name_weight", "gzipped bytes a name record is planned at", 6.5);
     double numberWeight = arguments.getDouble("number_weight", "gzipped bytes an address is planned at", 4.2);
     long alternatesFrom = arguments.getLong("town_alternates_population",
       "the towns of this many people or more are found by their alternate names too", 15_000);
+    boolean madeTmp = !Files.exists(tmp);
     Files.createDirectories(tmp);
     long t0 = System.nanoTime();
-    Towns towns = Towns.load(cities);
-    SearchArchive build = new SearchArchive(towns, 14, 15, 8, target, nameWeight, numberWeight, alternatesFrom, tmp);
     try (
       KeySort names = new KeySort(tmp, "names", sortBytes);
       KeySort numbers = new KeySort(tmp, "numbers", sortBytes)
     ) {
+      Towns towns = Towns.load(cities);
+      SearchArchive build = new SearchArchive(towns, 14, 15, 8, target, bucketBytes, nameWeight, numberWeight,
+        alternatesFrom, tmp);
       Extract extract = new Extract(names, numbers, build.nameZoom, build.numberZoom);
       extract.run(osm, tmp, threads);
       log(t0,
@@ -105,6 +114,17 @@ public final class SearchArchive {
       log(t0, "towns: %d buckets", firstKeys.size());
       build.write(output, osm.getFileName().toString(), firstKeys);
       log(t0, "wrote %s, %d bytes", output, Files.size(output));
+    } finally {
+      for (String file : List.of("ways.bin", "towns.data", "names.data", "numbers.data")) {
+        Files.deleteIfExists(tmp.resolve(file));
+      }
+      if (madeTmp) {
+        try (var left = Files.list(tmp)) {
+          if (left.findAny().isEmpty()) {
+            Files.delete(tmp);
+          }
+        }
+      }
     }
   }
 
@@ -297,7 +317,8 @@ public final class SearchArchive {
   }
 
   private static long labelKey(double lon, double lat) {
-    return labelKey((int) Math.floor(lon / LABEL_CELL), (int) Math.floor(lat / LABEL_CELL));
+    return labelKey(Math.floorMod((int) Math.floor(lon / LABEL_CELL), LABEL_COLUMNS),
+      (int) Math.floor(lat / LABEL_CELL));
   }
 
   private static long labelKey(int x, int y) {
@@ -307,20 +328,21 @@ public final class SearchArchive {
   /** Kilometres between two positions in 1e-5 degrees, on the local plane. */
   static double km(int lon1, int lat1, int lon2, int lat2) {
     double cos = Math.cos(Math.toRadians((lat1 + lat2) / 2e5));
-    return Math.hypot((lon1 - lon2) / 1e5 * cos, (lat1 - lat2) / 1e5) * 111.32;
+    return Math.hypot(Towns.dLon5(lon1, lon2) / 1e5 * cos, (lat1 - lat2) / 1e5) * 111.32;
   }
 
   /** The nearest suburb or village within {@link #LABEL_KM}, or null. */
   private String nearestLabel(int lon5, int lat5) {
     double lon = lon5 / 1e5, lat = lat5 / 1e5, cos = Math.max(0.05, Math.cos(Math.toRadians(lat)));
-    int gx = (int) Math.floor(lon / LABEL_CELL), gy = (int) Math.floor(lat / LABEL_CELL);
+    int gx = Math.floorMod((int) Math.floor(lon / LABEL_CELL), LABEL_COLUMNS), gy = (int) Math.floor(lat / LABEL_CELL);
     int rx = (int) Math.ceil(LABEL_KM / 111.32 / cos / LABEL_CELL),
       ry = (int) Math.ceil(LABEL_KM / 111.32 / LABEL_CELL);
     Extract.LabelPlace best = null;
     double bestKm = LABEL_KM;
     for (int dx = -rx; dx <= rx; dx++) {
       for (int dy = -ry; dy <= ry; dy++) {
-        for (Extract.LabelPlace p : labelGrid.getOrDefault(labelKey(gx + dx, gy + dy), List.of())) {
+        int column = Math.floorMod(gx + dx, LABEL_COLUMNS);
+        for (Extract.LabelPlace p : labelGrid.getOrDefault(labelKey(column, gy + dy), List.of())) {
           double d = km(lon5, lat5, p.lon5(), p.lat5());
           if (d < bestKm || (d == bestKm && best != null && p.name().compareTo(best.name()) < 0)) {
             bestKm = d;
@@ -342,7 +364,7 @@ public final class SearchArchive {
     final List<Shards.Point> points = new ArrayList<>();
     final Set<Long> pointCells = new HashSet<>();
     /** Where its numbers are: a point in the number cell, and the town the number entry there is filed under. */
-    final List<int[]> refs = new ArrayList<>();
+    final List<long[]> refs = new ArrayList<>();
     final Map<String, Long> cities = new LinkedHashMap<>();
     long numbers = 0;
 
@@ -359,11 +381,6 @@ public final class SearchArchive {
         points.add(new Shards.Point(lon5, lat5));
       }
     }
-
-    double km(int lon5, int lat5) {
-      return points.stream().mapToDouble(p -> SearchArchive.km(p.lon5(), p.lat5(), lon5, lat5)).min()
-        .orElse(Double.MAX_VALUE);
-    }
   }
 
   private void names(KeySort names) throws IOException {
@@ -374,7 +391,6 @@ public final class SearchArchive {
 
   private void nameCell(Cells.Cell cell, List<KeySort.Item> items, DataFile data) throws IOException {
     Map<String, Entry> byKey = new LinkedHashMap<>();
-    Map<String, List<Entry>> byName = new HashMap<>();
     List<NameRecord> groups = new ArrayList<>();
     for (KeySort.Item item : items) {
       NameRecord r = NameRecord.parse(item.value());
@@ -384,11 +400,8 @@ public final class SearchArchive {
       }
       int town = towns.nearest(r.lon5(), r.lat5());
       String key = Fold.folded(r.name());
-      Entry e = byKey.computeIfAbsent(r.kind() + "\0" + key + "\0" + town, k -> {
-        Entry made = new Entry(r.name(), r.kind(), r.type(), town);
-        byName.computeIfAbsent(key, n -> new ArrayList<>()).add(made);
-        return made;
-      });
+      Entry e = byKey.computeIfAbsent(r.kind() + "\0" + key + "\0" + town,
+        k -> new Entry(r.name(), r.kind(), r.type(), town));
       e.point(r.lon5(), r.lat5());
       e.aliases.addAll(r.aliases());
       // a street is called what the most important of its ways is
@@ -396,8 +409,8 @@ public final class SearchArchive {
         e.type = r.type();
       }
     }
-    // the addresses join their street (its name folded alike): of their town, else the nearest of their name within
-    // JOIN_KM, else an entry of their own
+    // a group of addresses joins the street, else square, else place of its folded name and town in this cell, else
+    // makes an address entry of that name and town; a client merges across shards (docs/search-format.md)
     for (NameRecord g : groups) {
       String key = Fold.folded(g.name());
       Entry e = null;
@@ -405,23 +418,18 @@ public final class SearchArchive {
         e = e != null ? e : byKey.get(kind + "\0" + key + "\0" + g.town());
       }
       if (e == null) {
-        e = byName.getOrDefault(key, List.of()).stream()
-          .filter(x -> x.kind != Shards.ADDRESS && x.km(g.lon5(), g.lat5()) <= JOIN_KM)
-          .min(Comparator.comparingDouble(x -> x.km(g.lon5(), g.lat5()))).orElse(null);
-      }
-      if (e == null) {
         e = byKey.computeIfAbsent(Shards.ADDRESS + "\0" + key + "\0" + g.town(),
           k -> new Entry(g.name(), Shards.ADDRESS, "", g.town()));
         e.point(g.lon5(), g.lat5());
       }
       e.numbers += g.count();
-      e.refs.add(new int[]{g.lon5(), g.lat5(), g.town()});
+      e.refs.add(new long[]{g.lon5(), g.lat5(), g.town(), g.count()});
       Entry into = e;
       g.cities().forEach((city, n) -> into.cities.merge(city, n, Long::sum));
     }
     List<Entry> list = new ArrayList<>(byKey.values());
     list.sort(Comparator.comparing((Entry e) -> Fold.folded(e.name)).thenComparing(e -> e.name)
-      .thenComparingInt(e -> e.kind).thenComparingLong(e -> geonameId(e.town)).thenComparing(e -> e.type));
+      .thenComparingInt(e -> e.kind).thenComparingLong(e -> geonameId(e.town)));
     Map<Shards.Label, Integer> labels = new LinkedHashMap<>();
     List<Shards.NameEntry> entries = new ArrayList<>(list.size());
     for (Entry e : list) {
@@ -444,14 +452,15 @@ public final class SearchArchive {
       }
       Shards.Point at = e.points.getFirst();
       String place = nearestLabel(at.lon5(), at.lat5());
-      if (place != null && !said.contains(Fold.folded(place)) && !place.equals(e.name)) {
+      if (place != null && !said.contains(Fold.folded(place)) && !Fold.folded(place).equals(Fold.folded(e.name))) {
         mine.add(labels.computeIfAbsent(new Shards.Label(place, 0), k -> labels.size()));
       }
-      e.refs.sort(Comparator.<int[]>comparingInt(r -> r[0]).thenComparingInt(r -> r[1]));
+      e.refs.sort(Comparator.<long[]>comparingLong(r -> r[0]).thenComparingLong(r -> r[1]));
       List<Shards.NumberRef> refs = new ArrayList<>(e.refs.size());
-      for (int[] r : e.refs) {
-        refs.add(new Shards.NumberRef(new Shards.Point(r[0], r[1]), labels.computeIfAbsent(
-          new Shards.Label(r[2] < 0 ? "" : towns.name[r[2]], geonameId(r[2])), k -> labels.size())));
+      for (long[] r : e.refs) {
+        int town = (int) r[2];
+        refs.add(new Shards.NumberRef(new Shards.Point((int) r[0], (int) r[1]), labels.computeIfAbsent(
+          new Shards.Label(town < 0 ? "" : towns.name[town], geonameId(town)), k -> labels.size()), r[3]));
       }
       entries.add(new Shards.NameEntry(e.name, e.kind, e.type, List.copyOf(e.aliases), mine, e.numbers, refs,
         e.points));
@@ -488,39 +497,58 @@ public final class SearchArchive {
     }
     rows.sort(Comparator.comparing(Row::key).thenComparingLong(r -> -towns.population[r.town()])
       .thenComparingInt(Row::town));
+    // a bucket is the most rows from its start, ending where a key does, whose bucket gzips to bucketBytes at most:
+    // found by doubling, then halving; a key's rows are never split, so a lookup's bucket holds all of its key
+    int[] keyEnds = new int[rows.size() + 1];
+    keyEnds[rows.size()] = rows.size();
+    for (int i = rows.size() - 1; i >= 0; i--) {
+      keyEnds[i] = i + 1 < rows.size() && rows.get(i + 1).key().equals(rows.get(i).key()) ? keyEnds[i + 1] : i + 1;
+    }
+    java.util.function.IntFunction<Integer> endAt = i -> i >= rows.size() ? rows.size() : keyEnds[Math.max(0, i - 1)];
     List<String> first = new ArrayList<>();
     List<byte[]> buckets = new ArrayList<>();
-    int start = 0, step = 500;
+    int start = 0;
     while (start < rows.size()) {
-      int end = Math.min(rows.size(), start + step);
-      byte[] best = bucket(rows.subList(start, end).stream().mapToInt(Row::town).toArray(),
-        rows.subList(start, end).stream().map(Row::key).toList(), first.size());
-      while (end < rows.size()) {
-        int more = Math.min(rows.size(), end + step);
-        byte[] bigger = bucket(rows.subList(start, more).stream().mapToInt(Row::town).toArray(),
-          rows.subList(start, more).stream().map(Row::key).toList(), first.size());
-        if (bigger.length > target) {
+      int from = start, index = first.size();
+      java.util.function.IntFunction<byte[]> make = end -> bucket(
+        rows.subList(from, end).stream().mapToInt(Row::town).toArray(),
+        rows.subList(from, end).stream().map(Row::key).toList(), index);
+      int fits = keyEnds[start];
+      byte[] best = make.apply(fits);
+      int over = -1;
+      for (int step = 256; best.length <= bucketBytes && fits < rows.size(); step *= 2) {
+        int end = endAt.apply(start + step);
+        byte[] bigger = make.apply(end);
+        if (bigger.length > bucketBytes) {
+          over = end;
           break;
         }
         best = bigger;
-        end = more;
+        fits = end;
+      }
+      while (over > 0) {
+        int mid = endAt.apply((fits + over) / 2);
+        if (mid <= fits || mid >= over) {
+          break;
+        }
+        byte[] tried = make.apply(mid);
+        if (tried.length <= bucketBytes) {
+          best = tried;
+          fits = mid;
+        } else {
+          over = mid;
+        }
       }
       first.add(rows.get(start).key());
       buckets.add(best);
-      start = end;
+      start = fits;
     }
-    if (buckets.size() > 1 << townsZoom) {
+    if (buckets.size() > Cells.numberedTiles(townsZoom)) {
       throw new IllegalStateException(buckets.size() + " towns buckets do not fit z" + townsZoom);
     }
-    // bucket i is the tile townsZoom/i/0; written in tile id order, as the archive is clustered
-    Integer[] order = new Integer[buckets.size()];
-    for (int i = 0; i < order.length; i++) {
-      order[i] = i;
-    }
-    Arrays.sort(order, Comparator.comparingLong(i -> Cells.tileId(townsZoom, i, 0)));
     try (DataFile data = new DataFile(tmp.resolve("towns.data"), Shards.TOWNS)) {
-      for (int i : order) {
-        data.add(new Cells.Cell(townsZoom, i, 0), townsZoom, buckets.get(i));
+      for (int i = 0; i < buckets.size(); i++) {
+        data.add(Cells.numbered(townsZoom, i), 1, buckets.get(i));
       }
     }
     return first;
@@ -556,8 +584,12 @@ public final class SearchArchive {
     }
 
     void add(Cells.Cell cell, int zoom, byte[] gz) throws IOException {
+      add(cell.first(zoom), cell.runLength(zoom), gz);
+    }
+
+    void add(long tileId, long runLength, byte[] gz) throws IOException {
       out.write(gz);
-      entries.get(layer).add(new long[]{cell.first(zoom), offset, gz.length, cell.runLength(zoom)});
+      entries.get(layer).add(new long[]{tileId, offset, gz.length, runLength});
       sizes.get(layer).add(gz.length);
       offset += gz.length;
     }

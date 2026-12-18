@@ -23,10 +23,11 @@ class ShardsTest {
       new Shards.Label("Lillestrøm", 3147465), new Shards.Label("LILLESTRØM", 0), new Shards.Label("Volla", 0)),
       List.of(
         new Shards.NameEntry("Storgata", Shards.STREET, "primary", List.of("Storgt."), List.of(0, 2), 92,
-          List.of(new Shards.NumberRef(p(1_104_747, 5_995_562), 0)), List.of(p(1_104_720, 5_995_457),
+          List.of(new Shards.NumberRef(p(1_104_747, 5_995_562), 0, 7)), List.of(p(1_104_720, 5_995_457),
             p(1_105_100, 5_995_900))),
         new Shards.NameEntry("Hyttesone H", Shards.ADDRESS, "", List.of(), List.of(0), 255,
-          List.of(new Shards.NumberRef(p(-980_062, -5_900_669), 0), new Shards.NumberRef(p(980_076, 5_900_075), 0)),
+          List.of(new Shards.NumberRef(p(-980_062, -5_900_669), 0, 7),
+            new Shards.NumberRef(p(980_076, 5_900_075), 0, 7)),
           List.of(p(-980_062, -5_900_669))),
         new Shards.NameEntry("Volla", Shards.PLACE, "suburb", List.of(), List.of(0, 1), 0, List.of(),
           List.of(p(18_000_000, -8_500_000)))));

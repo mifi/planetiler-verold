@@ -32,10 +32,10 @@ public final class Shards {
   public record Label(String text, long geonameId) {}
 
   /**
-   * Where some of an entry's house numbers are: the number shard at this point, its entry of this name and of the town
-   * of the label {@code town} (an index into the shard's label table).
+   * Where {@code count} of an entry's house numbers are: the number shard at this point, its entry of this folded name
+   * and of the town of the label {@code town} (an index into the shard's label table).
    */
-  public record NumberRef(Point point, int town) {}
+  public record NumberRef(Point point, int town, long count) {}
 
   /** One name entry. {@code labels} index the shard's label table, the nearest town's first. */
   public record NameEntry(String name, int kind, String type, List<String> aliases, List<Integer> labels,
@@ -116,7 +116,7 @@ public final class Shards {
       out.u(e.numberRefs().size());
       for (NumberRef r : e.numberRefs()) {
         refs.write(out, r.point());
-        out.u(r.town());
+        out.u(r.town()).u(r.count());
       }
     }
     Deltas points = new Deltas();
@@ -174,7 +174,7 @@ public final class Shards {
     for (int i = 0; i < n; i++) {
       List<NumberRef> a = new ArrayList<>();
       for (int k = in.ui(); k > 0; k--) {
-        a.add(new NumberRef(refDeltas.read(in), in.ui()));
+        a.add(new NumberRef(refDeltas.read(in), in.ui(), in.u()));
       }
       refs.add(a);
     }
