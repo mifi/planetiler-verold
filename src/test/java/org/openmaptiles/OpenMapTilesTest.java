@@ -76,8 +76,9 @@ class OpenMapTilesTest {
       // Override output location
       "mbtiles", dbPath,
 
-      // Imaginarium: the tunnel index it names
-      "imaginarium_tunnels", "tunnels.pmtiles"
+      // Imaginarium: the tunnel index and search archive it names
+      "imaginarium_tunnels", "tunnels.pmtiles",
+      "imaginarium_search", "search.pmtiles"
     ));
 
     mbtiles = Mbtiles.newReadOnlyDatabase(dbPath);
@@ -103,6 +104,8 @@ class OpenMapTilesTest {
     assertEquals("whole", metadata.get("imaginarium:buildings"));
     // and which tunnel index is its own.
     assertEquals("tunnels.pmtiles", metadata.get("imaginarium:tunnels"));
+    // and which search archive.
+    assertEquals("search.pmtiles", metadata.get("imaginarium:search"));
     assertContains("openmaptiles.org", metadata.get("attribution"));
     assertContains("www.openstreetmap.org/copyright", metadata.get("attribution"));
   }
