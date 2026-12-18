@@ -49,6 +49,21 @@ public final class Cells {
     return TileCoord.ofXYZ(x, y, z).hilbertEncoded();
   }
 
+  /**
+   * Bucket {@code i} of a numbered layer at zoom z (the towns index, phase 2's name index): the tile with id
+   * {@code base(z) + i}, read by that id or by its z/x/y. A zoom holds 4^z of them.
+   */
+  public static long numbered(int z, int i) {
+    if (i < 0 || i >= numberedTiles(z)) {
+      throw new IllegalArgumentException("bucket " + i + " is not at z" + z);
+    }
+    return base(z) + i;
+  }
+
+  public static long numberedTiles(int z) {
+    return 1L << (2 * z);
+  }
+
   /** The cell a directory entry stands for: the inverse of {@link Cell#first} and {@link Cell#runLength}. */
   public static Cell cellOf(long first, long runLength, int layerZoom) {
     int z = layerZoom - Long.numberOfTrailingZeros(runLength) / 2;
