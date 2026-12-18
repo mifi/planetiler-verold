@@ -267,12 +267,18 @@ final class Extract {
         inFlight.acquireUninterruptibly();
         pool.submit(() -> {
           try {
+            // a block's nodes come in id order, so each search starts where the last one ended
+            int from = 0;
             for (OsmElement e : block.decodeElements()) {
               if (!(e instanceof OsmElement.Node n)) {
                 pastNodes.set(true);
                 break;
               }
-              int i = Arrays.binarySearch(wanted, 0, unique, n.id());
+              if (from > 0 && wanted[from - 1] >= n.id()) {
+                from = 0;
+              }
+              int i = gallop(wanted, from, unique, n.id());
+              from = i >= 0 ? i + 1 : -i - 1;
               if (i >= 0) {
                 lon[i] = e5(n.lon());
                 lat[i] = e5(n.lat());
@@ -320,6 +326,20 @@ final class Extract {
       throw new UncheckedIOException(e);
     }
     Files.delete(wayFile);
+  }
+
+  /**
+   * {@link Arrays#binarySearch(long[], int, int, long)} of {@code a[from..to)} for an id known to be above
+   * {@code a[from - 1]}, looking 1, 2, 4 ... places on first: a node near the last one found costs a few compares.
+   */
+  static int gallop(long[] a, int from, int to, long id) {
+    int lo = from, hi = from, step = 1;
+    while (hi < to && a[hi] < id) {
+      lo = hi + 1;
+      hi = lo + step;
+      step <<= 1;
+    }
+    return Arrays.binarySearch(a, lo, Math.min(hi + 1, to), id);
   }
 
   /** Reads the ways file back: target, node ids, payload, one after another. */
