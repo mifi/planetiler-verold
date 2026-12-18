@@ -1,0 +1,54 @@
+# input<TAB>words(input) joined by spaces, which is nameKey(input)<TAB>the word-index keys of a name, joined by spaces, sorted
+# (UTF-16 order). The build and the app must agree on each line; see docs/search-format.md, Word index. Folding drops marks
+# (Thai and Myanmar vowel and tone signs too) and decomposes Hangul into jamo (NFD), as folded() does; runs of Han, Hiragana,
+# Katakana, Thai, Lao, Khmer and Myanmar letters are keys as their two-character pieces.
+St. Olavs gate	st olavs gate	gate olavs st stolavsgate
+St Olavs gate	st olavs gate	gate olavs st stolavsgate
+Biskop Gunnerus’ gate	biskop gunnerus gate	biskop biskopgunnerusgate gate gunnerus
+Saint-Denis	saint denis	denis saint saintdenis
+ganghofer straße	ganghofer strasse	ganghofer ganghoferstrasse strasse
+Mac Dougal Street	mac dougal street	dougal mac macdougalstreet street
+Rue de l’Odéon	rue de l odeon	de l lodeon odeon rue ruedelodeon
+Carrefour de l'Odéon	carrefour de l odeon	carrefour carrefourdelodeon de l lodeon odeon
+O'Brien Place	o brien place	brien o obrien obrienplace place
+Saint John’s Lane	saint john s lane	john johns lane s saint saintjohnslane
+Hawaiʻi Belt Road	hawai i belt road	belt hawai hawaii hawaiibeltroad i road
+Ka‘ahumanu Avenue	ka ahumanu avenue	ahumanu avenue ka kaahumanu kaahumanuavenue
+Rock`n Roll	rock n roll	n rock rockn rocknroll roll
+Haakon VII's gate	haakon vii s gate	gate haakon haakonviisgate s vii viis
+Rue du 4 Septembre	rue du 4 septembre	4 du rue ruedu4septembre septembre
+Calle 50	calle 50	50 calle calle50
+Karl den 12s vei	karl den 12s vei	12s den karl karlden12svei vei
+Allée du 8 Mai 1945	allee du 8 mai 1945	1945 8 allee alleedu8mai1945 du mai
+0150	0150	0150
+114 55	114 55	114 11455 55
+1012 AB	1012 ab	1012 1012ab ab
+SW1A 1AA	sw1a 1aa	1aa sw1a sw1a1aa
+Vei 224	vei 224	224 vei vei224
+12-14	12 14	12 1214 14
+١٢ شارع	١٢ شارع	شارع ١٢ ١٢شارع
+Αθήνα	αθηνα	αθηνα
+ΟΔΟΣ ΕΡΜΟΥ	οδοσ ερμου	ερμου οδοσ οδοσερμου
+Οδός Ερμού	οδοσ ερμου	ερμου οδοσ οδοσερμου
+Москва	москва	москва
+Тверская улица	тверская улица	тверская тверскаяулица улица
+Tromsø	tromso	tromso
+Straße des 17. Juni	strasse des 17 juni	17 des juni strasse strassedes17juni
+İzmir Cd.	izmir cd	cd izmir izmircd
+東京	東京	東京
+森	森	森
+瀬田四丁目	瀬田四丁目	丁目 四丁 瀬田 田四
+JR東日本	jr東日本	jr 日本 東日
+中央通り	中央通り	中央 央通 通り
+セーヌ通り	セーヌ通り	セー ヌ通 ーヌ 通り
+銀座4丁目	銀座4丁目	4 丁目 銀座
+서울	서울	서울
+세종대로	세종대로	세종대로
+ถนนสุขุมวิท	ถนนสขมวท	ขม ถน นน นส มว วท สข
+ສີສັດຕະນາກ	ສສດຕະນາກ	ດຕ ຕະ ນາ ສດ ສສ ະນ າກ
+ផ្លូវ ២៧១	ផលវ ២៧១	ផល លវ ២៧១
+ဗိုလ်ချုပ်လမ်း	ဗလခပလမ	ခပ ပလ ဗလ လခ လမ
+Karl Johans gate	karl johans gate	gate johans karl karljohansgate
+Karl Johansgate	karl johansgate	johansgate karl karljohansgate
+Å	a	a
+ -- 		
