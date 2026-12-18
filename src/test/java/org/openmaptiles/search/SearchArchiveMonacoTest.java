@@ -38,7 +38,7 @@ class SearchArchiveMonacoTest {
     List<String> rows = new ArrayList<>();
     rows.add(row(2993458, "Monaco", "Monaco", "Monako,Μονακό", 43.73333, 7.41667, 32965, "MC", "00"));
     rows.add(row(2993457, "Monte-Carlo", "Monte-Carlo", "", 43.73976, 7.42732, 15200, "MC", "00"));
-    rows.add(row(3034006, "Beausoleil", "Beausoleil", "", 43.74311, 7.42250, 12984, "FR", "93"));
+    rows.add(row(3034006, "Beausoleil", "Beausoleil", "Bausolei,Босолей", 43.74311, 7.42250, 12984, "FR", "93"));
     rows.add(row(3029030, "Cap-d'Ail", "Cap-d'Ail", "", 43.72186, 7.40429, 4565, "FR", "93"));
     for (int i = 0; i < 300; i++) {
       String name = i % 3 == 0 ? "Hedong" : "Town " + (i / 7);
@@ -223,6 +223,9 @@ class SearchArchiveMonacoTest {
     var monaco = entries.get(new Id(Shards.TOWN, "monaco", 2993458));
     assertEquals(List.of("Monako", "Μονακό"), monaco.aliases());
     assertEquals(32965, monaco.population());
+    // a town below 15,000 people is found by its own names only
+    var beausoleil = entries.get(new Id(Shards.TOWN, "beausoleil", 3034006));
+    assertEquals(List.of(), beausoleil.aliases());
     // the small build's lists are cut, so it holds fewer; the same where it holds them
     var fromParts = wordEntries(parts, new HashMap<>());
     assertTrue(fromParts.size() > words.size() / 2);

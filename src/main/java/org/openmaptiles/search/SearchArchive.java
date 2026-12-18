@@ -46,6 +46,8 @@ public final class SearchArchive {
   /** How far a suburb or village labels an entry. */
   private static final double LABEL_KM = 5;
   static final int NAME_ZOOM = 14, NUMBER_ZOOM = 15, WORD_ZOOM = 9;
+  /** The towns of this many people or more are found by their alternate names too; smaller ones by their own. */
+  static final long TOWN_ALTERNATES_POPULATION = 15_000;
   private static final ObjectMapper JSON = new ObjectMapper();
 
   private final Towns towns;
@@ -98,7 +100,7 @@ public final class SearchArchive {
     double nameWeight = arguments.getDouble("name_weight", "gzipped bytes a name record is planned at", 6.5);
     double numberWeight = arguments.getDouble("number_weight", "gzipped bytes an address is planned at", 4.2);
     long alternatesFrom = arguments.getLong("town_alternates_population",
-      "the towns of this many people or more are found by their alternate names too", 15_000);
+      "the towns of this many people or more are found by their alternate names too", TOWN_ALTERNATES_POPULATION);
     boolean madeTmp = !Files.exists(tmp);
     Files.createDirectories(tmp);
     long t0 = System.nanoTime();
