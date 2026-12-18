@@ -57,8 +57,9 @@ index's sort (**E**: about 10 GB more); `--tmpdir` is emptied whatever happens, 
 Options: `--shard-bytes` (100000, the gzipped size a name or number shard aims at), `--word-bytes` (64000, a word
 bucket's gzipped size at most), `--word-most` (2000, the most entries a word lists), `--word-top` (200, the entries a
 split bucket keeps for its prefix), `--name-weight` and `--number-weight` (6.5 and 4.2, the gzipped bytes a name record
-and an address are planned at, measured on Norway), `--word-plan` (0.35, a word bucket's gzipped size planned as a
-share of its raw bytes, measured on Norway), `--town-alternates-population` (15000), `--sort-chunk-bytes` (512 MiB held
+and an address are planned at, measured on Norway), `--word-plan` (0.31, a word bucket's gzipped size planned as a
+share of its raw bytes, measured on Norway: a listed entry's raw bytes are its record in the build's keys sort, but
+the aliases without that key), `--town-alternates-population` (15000), `--sort-chunk-bytes` (512 MiB held
 in memory per sort), `--threads` (4).
 
 ## The archive
@@ -66,10 +67,10 @@ in memory per sort), `--threads` (4).
 PMTiles v3: tile type unknown (0), tile compression gzip, internal compression gzip, clustered. A PMTiles reader
 (pmtiles' `getZxy`) hands out a tile already gunzipped. Three layers, each at its own zoom:
 
-|  layer  | number | zoom |                     what a tile is                      |
-|---------|--------|------|---------------------------------------------------------|
-| names   | 1      | 14   | a name shard: one quadtree cell                          |
-| numbers | 2      | 15   | a number shard: one quadtree cell                        |
+|  layer  | number | zoom |                          what a tile is                           |
+|---------|--------|------|-------------------------------------------------------------------|
+| names   | 1      | 14   | a name shard: one quadtree cell                                   |
+| numbers | 2      | 15   | a number shard: one quadtree cell                                 |
 | words   | 4, 5   | 9    | numbered: the key list (layer 5), then the word buckets (layer 4) |
 
 (Layer 3, format 1's towns, is gone; its number is not reused.)
@@ -168,17 +169,19 @@ n × u population                                         a town's or place's po
     aliases are `asciiname` and, from `--town-alternates-population` (15,000) up, its alternate names. Its first label
     is itself (its name, geonameId and country), so a town shows its country and region as every other entry does.
   - **POI**: a node, way or relation with `name` and `wikidata` that is none of the above; type its first tag of
-    `tourism`, `historic`, `natural`, `leisure`, `amenity`, `railway`, `aeroway`, `man_made`, `building`, `boundary`
-    present. Relations: `type=multipolygon` (lakes, parks, museums, islands), and `type=boundary` with
+    `tourism`, `historic`, `natural`, `leisure`, `amenity`, `railway`, `aeroway`, `man_made`, `building`, `boundary`,
+    `place` present (`place` last, for islands, islets and the like; a place that is an entry or that a town stands for
+    is not a POI); with none of them it is not a POI. Relations: `type=multipolygon` (lakes, parks, museums, islands), and `type=boundary` with
     `boundary=national_park|protected_area`. A relation's point is its `label` member node if it has one, else the
     middle of the bounding box of its outer member ways' first and middle nodes. (Planet **E**, taginfo 2026-12-18:
     140 k multipolygons and at most 80 k such boundaries have `wikidata`, so about 0.2 M POIs. Cost: the relation
     members pass, about 6 min on the planet, like pass 1's 6.7 min and the node pass's 5.7 min, and their nodes'
     ids in pass 2's sorted list.)
-  - **postcode**: `addr:postcode`: one entry per `nameKey(postcode)` and country (the country of most of its
-    addresses' nearest towns); its name the spelling most of its addresses use, its point the address nearest their
-    mean position, `numbers` how many addresses carry it, its labels the nearest town, then the most common
-    `addr:city` of them (geonameId 0).
+  - **postcode**: `addr:postcode` of the addresses (nodes and ways with `addr:housenumber`, with or without a street):
+    one entry per `nameKey(postcode)` and country (an address's country is its nearest town's), type `postcode`; its
+    name the spelling most of its addresses use, its point the address nearest their mean position, `numbers` how
+    many addresses carry it (it has no refs), its label the town nearest that point (it is in word buckets only, whose
+    entries have the first label only).
 - **A place is one entry, not two**: an OSM place whose `nameKey(name)` equals a cities500 town's within 5 km of it is
   left out (the town stands for it). So Å in Lofoten (a village, in no cities500) is a place; Lillestrøm is a town.
 - **Labels**: the first is always the nearest cities500 town (its geonameId and its country, ISO 3166-1 alpha-2); then
@@ -193,30 +196,35 @@ n × u population                                         a town's or place's po
   "Île-de-France"), `abbr` its common abbreviation where there is one, else empty: for the US the admin1 code itself
   ("ME", "NY"), for Canada and Australia this table (admin1 code, abbreviation):
 
-  | country | regions |
-  |---|---|
-  | CA | 01 AB, 02 BC, 03 MB, 04 NB, 05 NL, 07 NS, 08 ON, 09 PE, 10 QC, 11 SK, 12 YT, 13 NT, 14 NU |
-  | AU | 01 ACT, 02 NSW, 03 NT, 04 QLD, 05 SA, 06 TAS, 07 VIC, 08 WA |
+  | country |                                          regions                                          |
+  |---------|-------------------------------------------------------------------------------------------|
+  | CA      | 01 AB, 02 BC, 03 MB, 04 NB, 05 NL, 07 NS, 08 ON, 09 PE, 10 QC, 11 SK, 12 YT, 13 NT, 14 NU |
+  | AU      | 01 ACT, 02 NSW, 03 NT, 04 QLD, 05 SA, 06 TAS, 07 VIC, 08 WA                               |
 
   So a street shows "Storgata, Lillestrøm, Akershus" through its town, and "Main Street, Portland ME" is found.
   Regions are labels, not keys: typing a region narrows what the other words find (and ranks it), and typing "Oslo" or
   "New York", regions that share a name with a town, still finds the town by its own key and as a town typed.
+
 - **Points**: a street's points are its ways' middle nodes, one kept per about 500 m (a 0.005° × 0.003° grid); an area's
   point is the middle of its first node and the node half way round; an address name's, one per group of its
   addresses. The first is the one to show. In a word bucket an entry has its first point only.
+
 - **Aliases**: `alt_name`, `old_name`, `short_name`, `official_name`, `int_name`, `name:en` (each `;`-split), and where
   the name is not in Latin script, `name:*-Latn` and `name:ja_rm`. In a name shard, all of them; in a word bucket, those
   with a key (below) in that bucket, and for an entry that is there for its bucket's **top**, those with a key that
   begins with the bucket key: so a town with 60 alternate names does not carry them into 60 buckets, and every entry
   shows the alias it was found by.
+
 - **Number refs**: one per number entry the entry's addresses are in; each number entry is referred to by exactly one
   ref in a name shard, and by one in the word index. The ref's point is a point in that number entry's cell: the
   entry's own first point where that is in the same number cell (95% of Norway's refs, so most refs are `0, 0`),
   else one of its addresses. `label` is the label whose geonameId the number entry has (the label may be one no entry
   shows); `count` is the number entry's length. The house numbers are the number entry, in the number shard at the
   ref point, whose `nameKey(name)` equals the name entry's and whose geonameId equals the label's.
+
 - **Population**: a town's cities500 population; a place's OSM `population` tag where it is a whole number; else 0.
   It sizes a typed town's reach (**Matching**, 5).
+
 - **Importance** is one number per entry, 0–255, larger first, the same scale for every kind: what orders lists and
   buckets, and what a client ranks by before distance. The builder's formula, which a client need not know:
   `round(10 · log10(1 + P) + 5 · log10(1 + N)) + bonus`, clamped to 0–255, with `N` the entry's `numbers` and `P`: a
@@ -324,10 +332,14 @@ taken, and its prefix's **top**: the `top` (200) most important entries over the
 of all keys that begin with its bucket key, wherever they are. The root bucket (`""`) has no top. Every prefix of a
 bucket key is a bucket key, so a prefix that is not one has all of its keys in one bucket.
 
-Sizes are planned while choosing: a bucket at its raw bytes × `--word-plan` (0.35, Norway's ratio). A bucket that
-comes out over `--word-bytes` gzipped has its largest child split off, once more. A key's list is never split: a
-bucket whose own key's list and top alone are over `--word-bytes` stays so, the one case of a bucket over it (none in
-Norway; `most` bounds it, at about 60 KB for a list of 2,000). Norway, measured: 120 buckets, keys `""`, `"0"` …
+Sizes are planned while choosing: a bucket at its raw bytes × `--word-plan` (0.31, Norway's ratio). A bucket that
+comes out over `--word-bytes` gzipped has its largest child split off, again while it is over and has a child left. A
+key's list is never split: a bucket whose own key's list and top alone are over `--word-bytes` stays so, the one case
+of a bucket over it (none in Norway with its own towns; `most` bounds it, at about 60 KB for a list of 2,000 streets,
+but over 100 KB for 2,000 towns, each with its own label: "de", "la", "san" of cities500's alternate names). A
+prefix with many children of few bytes each sheds each as a small bucket of its own: cities500's alternate names in
+other scripts give the root thousands of first characters (Norway with all of cities500: 3,058 buckets, 1,905 of
+one character, p50 3.1 KB). Norway, measured: 120 buckets, keys `""`, `"0"` …
 `"a"`, `"al"`, `"an"` …, none longer than 3 characters; gzipped p50 29.8 KB, p90 51.4 KB, at most 62.2 KB.
 
 So a bucket holds each entry once, with **its name, kind, first point, town label, country and region, importance,
@@ -427,19 +439,19 @@ Entries are sorted most important first, then by `nameKey(name)`, kind and town 
 
 Packing, each step alone against format 1 (gzip -9; **M**, Norway, 237,527 name entries, 2,571,923 house numbers):
 
-| step | names | numbers |
-|---|---|---|
-| format 1 | 4.63 MB | 10.12 MB |
-| front coding (strs) | −3.7% (−0.72 B an entry) | −0.7% |
-| ref points from the entry's point | −5.7% (−1.11 B an entry) | |
-| house numbers as differences | | −15.5% (−0.61 B a number) |
-| all together, labels with a country (a60de20) | **4.20 MB, −9.4%** | **8.48 MB, −16.3%** |
-| + importance (the formula above) | +4.4% of that | |
-| + regions (their table and a column of labels) | +0.1% | |
-| + population | +0.1% | |
-| **this revision** | **4.39 MB, −5.2%** | **8.48 MB, −16.3%** |
-| a table of common words (64 / 256 / 1024, by bytes saved) | −0.5% | −0.3% |
-| longitude in steps of 1e-5°/cos(lat) | −1.9% | −5.0% |
+|                           step                            |          names           |          numbers          |
+|-----------------------------------------------------------|--------------------------|---------------------------|
+| format 1                                                  | 4.63 MB                  | 10.12 MB                  |
+| front coding (strs)                                       | −3.7% (−0.72 B an entry) | −0.7%                     |
+| ref points from the entry's point                         | −5.7% (−1.11 B an entry) |                           |
+| house numbers as differences                              |                          | −15.5% (−0.61 B a number) |
+| all together, labels with a country (a60de20)             | **4.20 MB, −9.4%**       | **8.48 MB, −16.3%**       |
+| + importance (the formula above)                          | +4.4% of that            |                           |
+| + regions (their table and a column of labels)            | +0.1%                    |                           |
+| + population                                              | +0.1%                    |                           |
+| **this revision**                                         | **4.39 MB, −5.2%**       | **8.48 MB, −16.3%**       |
+| a table of common words (64 / 256 / 1024, by bytes saved) | −0.5%                    | −0.3%                     |
+| longitude in steps of 1e-5°/cos(lat)                      | −1.9%                    | −5.0%                     |
 
 Left out on purpose: the common-word table (gzip already finds "gate", "-veien", "Street" next to each other), and the
 cos(lat) step (a gain only at Norway's latitudes: at the planet's 30–55° it is nil in power-of-two steps, and any other
@@ -469,17 +481,17 @@ towns layer, 11.3 MB, was the planet's cities500).
 Search (**M**: a simulation of steps 1–3 and 6 over Norway's buckets, `/Volumes/SSD/search-7/sim2.mjs`; 4,000 random
 entries, and for the rarer cases a sample of each; found / asked):
 
-| query | a60de20 | this revision |
-|---|---|---|
-| the name | 3,916 / 4,000 (postcodes not found) | 4,000 / 4,000 |
-| the name and its town | 2,652 / 3,990 | **3,990 / 3,990** (11 need step 5) |
-| the name, its last word half typed | 3,654 / 3,744 | 3,738 / 3,744 (the 6: two letters, both lists cut) |
-| the last two words written together ("Formann Hansensvei") | 0 / 188 | 187 / 188 |
-| all words together, and the town ("Langesgate Oslo") | 478 / 530 | 530 / 530 |
-| the name, "12b" and the town | 268 / 398 | 398 / 398 |
-| a numbered name ("Vei 224") and its town | 30 / 162 | 162 / 162 |
-| a postcode; a postcode and its town | 0 / 372; 0 / 369 | 372 / 372; 369 / 369 |
-| a name with an apostrophe, typed apart ("Nergard n Frilset") | 0 / 15 | 15 / 15 |
+|                            query                             |               a60de20               |                   this revision                    |
+|--------------------------------------------------------------|-------------------------------------|----------------------------------------------------|
+| the name                                                     | 3,916 / 4,000 (postcodes not found) | 4,000 / 4,000                                      |
+| the name and its town                                        | 2,652 / 3,990                       | **3,990 / 3,990** (11 need step 5)                 |
+| the name, its last word half typed                           | 3,654 / 3,744                       | 3,738 / 3,744 (the 6: two letters, both lists cut) |
+| the last two words written together ("Formann Hansensvei")   | 0 / 188                             | 187 / 188                                          |
+| all words together, and the town ("Langesgate Oslo")         | 478 / 530                           | 530 / 530                                          |
+| the name, "12b" and the town                                 | 268 / 398                           | 398 / 398                                          |
+| a numbered name ("Vei 224") and its town                     | 30 / 162                            | 162 / 162                                          |
+| a postcode; a postcode and its town                          | 0 / 372; 0 / 369                    | 372 / 372; 369 / 369                               |
+| a name with an apostrophe, typed apart ("Nergard n Frilset") | 0 / 15                              | 15 / 15                                            |
 
 Looking up joined runs only for a word that finds nothing, rather than always, finds 183 of the 188 names written
 together: a word such as "hansensvei" matches some other entry ("Daniel Hansensvei"), so it is not "nothing".
@@ -511,13 +523,13 @@ Regions (**M**, Norway: its 15 counties of 2024, all 633 towns with one): names 
 Reads (a round trip is a set of reads made at once; after the header, root directory and the key list (read when the
 search box opens), each read once a session; a leaf directory now and then):
 
-| search | reads | round trips | bytes (Norway **M**; planet **E** about the same, buckets fuller) |
-|---|---|---|---|
-| where am I | 1 name shard | 1 | 30–100 KB |
-| a street, a place, a town, a postcode ("Storgata", "Tromsø", "0150") | 1 bucket (+ the camera's shard, held) | 1 | 3–62 KB (Storgata 47, Tromsø 32, 0150 3) |
-| two to four words ("Storgata Lillestrøm", "Stasjonsmester Frosts gate Askim", "0150 Oslo") | 1 bucket a word | 1 | 33–160 KB |
-| … with a house number ("Karl Johans gate 22") | + 1 number shard | 2 | 132 KB + 30–65 KB |
-| … where all lists are cut ("Main Street 12, Springfield") or a word is only a later label | + 1–4 name shards about each of up to 3 towns | 2–3 | + 30–1,200 KB |
+|                                           search                                           |                     reads                     | round trips | bytes (Norway **M**; planet **E** about the same, buckets fuller) |
+|--------------------------------------------------------------------------------------------|-----------------------------------------------|-------------|-------------------------------------------------------------------|
+| where am I                                                                                 | 1 name shard                                  | 1           | 30–100 KB                                                         |
+| a street, a place, a town, a postcode ("Storgata", "Tromsø", "0150")                       | 1 bucket (+ the camera's shard, held)         | 1           | 3–62 KB (Storgata 47, Tromsø 32, 0150 3)                          |
+| two to four words ("Storgata Lillestrøm", "Stasjonsmester Frosts gate Askim", "0150 Oslo") | 1 bucket a word                               | 1           | 33–160 KB                                                         |
+| … with a house number ("Karl Johans gate 22")                                              | + 1 number shard                              | 2           | 132 KB + 30–65 KB                                                 |
+| … where all lists are cut ("Main Street 12, Springfield") or a word is only a later label  | + 1–4 name shards about each of up to 3 towns | 2–3         | + 30–1,200 KB                                                     |
 
 A query word typed letter by letter reads a new bucket only when it passes a bucket key's length (Norway: at most the
 third character). Decoding (**M**, Node, the largest Norway bucket as JS objects): about 0.5 KB an entry, so ≤ 1.7 MB a
@@ -589,3 +601,4 @@ closes, as format 1's shards.
   the same number cell); house numbers are written as differences; entries carry importance and population.
 - Names are compared by `nameKey()`: punctuation and apostrophes split words, as the client already joined them ("St.
   Olavs gate", "Biskop Gunnerus’ gate" now meet "St Olavs gate", "Biskop Gunnerus gate").
+
