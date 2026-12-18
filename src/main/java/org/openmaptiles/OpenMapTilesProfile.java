@@ -19,7 +19,6 @@ import com.onthegomap.planetiler.reader.osm.OsmElement;
 import com.onthegomap.planetiler.stats.Stats;
 import com.onthegomap.planetiler.util.Translations;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -99,12 +98,6 @@ public class OpenMapTilesProfile extends ForwardingProfile {
    * and no other (the app's docs/own-tiles.md); blank for none.
    */
   private final String imaginariumTunnels;
-  /**
-   * Imaginarium: the street and address search archive built from the same planet file (`--imaginarium-search`,
-   * "search.pmtiles" say, by its path from this archive's; the search package's SearchArchive), said in the metadata as
-   * the tunnel index is; blank for none.
-   */
-  private final String imaginariumSearch;
 
   public OpenMapTilesProfile(Planetiler runner) {
     this(runner.translations(), runner.config(), runner.stats());
@@ -116,9 +109,6 @@ public class OpenMapTilesProfile extends ForwardingProfile {
     imaginariumWays = ImaginariumWays.from(config);
     imaginariumTunnels = config.arguments().getString("imaginarium_tunnels",
       "the tunnel index built from this run's ways, by its path from the output archive's, for the metadata", "");
-    imaginariumSearch = config.arguments().getString("imaginarium_search",
-      "the search archive built from this run's planet file, by its path from the output archive's, for the metadata",
-      "");
 
     // register release/finish/feature postprocessor/osm relationship handler methods...
     List<Handler> layers = new ArrayList<>();
@@ -256,21 +246,14 @@ public class OpenMapTilesProfile extends ForwardingProfile {
 
   /** The archive's metadata field naming its tunnel index (see {@code imaginariumTunnels}). */
   public static final String TUNNELS_METADATA_KEY = "imaginarium:tunnels";
-  /** The archive's metadata field naming its search archive (see {@code imaginariumSearch}). */
-  public static final String SEARCH_METADATA_KEY = "imaginarium:search";
 
-  /** The archive says its buildings are whole, and which tunnel index and search archive are its own. */
+  /** The archive says its buildings are whole (see {@link ImaginariumBuildings}), and which tunnel index is its own. */
   @Override
   public Map<String, String> extraArchiveMetadata() {
-    Map<String, String> metadata = new LinkedHashMap<>();
-    metadata.put(ImaginariumBuildings.METADATA_KEY, ImaginariumBuildings.METADATA_VALUE);
-    if (!imaginariumTunnels.isBlank()) {
-      metadata.put(TUNNELS_METADATA_KEY, imaginariumTunnels);
-    }
-    if (!imaginariumSearch.isBlank()) {
-      metadata.put(SEARCH_METADATA_KEY, imaginariumSearch);
-    }
-    return metadata;
+    return imaginariumTunnels.isBlank() ?
+      Map.of(ImaginariumBuildings.METADATA_KEY, ImaginariumBuildings.METADATA_VALUE) :
+      Map.of(ImaginariumBuildings.METADATA_KEY, ImaginariumBuildings.METADATA_VALUE, TUNNELS_METADATA_KEY,
+        imaginariumTunnels);
   }
 
   /**
