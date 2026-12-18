@@ -7,7 +7,8 @@ import java.util.regex.Pattern;
 /**
  * Text as names are compared, the same as the app's {@code folded()} (packages/schema/src/names.ts): lower case,
  * decomposed, marks dropped, and the letters with no accent to take off written as they are typed without them
- * ("tromso" for Tromsø, "strasse" for Straße). Build and client must agree, so this changes only with that function.
+ * ("tromso" for Tromsø, "strasse" for Straße), and final sigma as sigma. Build and client must agree, so this changes
+ * only with that function.
  */
 public final class Fold {
   private static final Pattern MARKS = Pattern.compile("\\p{M}");
@@ -30,6 +31,8 @@ public final class Fold {
         case 'þ' -> "th";
         case 'ı' -> "i";
         case 'ħ' -> "h";
+        // final sigma: Java and JS lower-case a capital sigma before punctuation differently
+        case 'ς' -> "σ";
         default -> null;
       };
       if (plain != null && out == null) {

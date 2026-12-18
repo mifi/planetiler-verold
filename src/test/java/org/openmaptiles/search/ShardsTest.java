@@ -3,6 +3,7 @@ package org.openmaptiles.search;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -99,6 +100,21 @@ class ShardsTest {
   void testFolded(String a, String b, String folded) {
     assertEquals(folded, Fold.folded(a));
     assertEquals(folded, Fold.folded(b));
+  }
+
+  /** The corpus the app's folded() test checks too: each line's input and what both must fold it to. */
+  @Test
+  void testFoldedAsTheApp() throws Exception {
+    List<String> lines;
+    try (var in = ShardsTest.class.getResourceAsStream("/search/folded.tsv")) {
+      lines = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines()
+        .filter(l -> !l.startsWith("#") && !l.isEmpty()).toList();
+    }
+    assertTrue(lines.size() > 60);
+    for (String line : lines) {
+      String[] cols = line.split("\t", -1);
+      assertEquals(cols[1], Fold.folded(cols[0]), cols[0]);
+    }
   }
 
   @Test
