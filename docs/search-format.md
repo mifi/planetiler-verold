@@ -453,8 +453,11 @@ Entries are sorted most important first, then by `nameKey(name)`, kind and town 
 7. **Rank** (starting values, the client's to tune): `importance + 40` if the whole name (or an alias) is what was
    typed (where a word is left over as a house number, only if it is one of the entry's own) `+ 10` if it is so unfolded too (Å before A; lower case compared) `+ 10` if every word matched a whole word
    `+ 20` if a town typed labels it `+ 10` if a region typed is its region `+ 20` if it is within a typed postcode's
-   reach, less a distance to the camera that weighs more the farther off: a whole name typed ranks above a nearer partial
-   match of the same importance within about 50 km, and below it beyond about 100 km (the constants are the client's). Whether a town typed labels an entry is decided by **geonameId** (the
+   reach. Rank, distance by kind: a street, an address name or a square loses 20 · log10(1 + km) to the camera and
+   40 · log10(km / 50) more past 50 km, so its whole name typed (+40, +10, +10) outranks a partial match of equal
+   importance at the camera within about 90 km, never past 100; a town, place, POI or postcode loses 10 · log10(1 + km),
+   20 at most, never as much as its whole name typed gains, so a town or landmark typed is found first from anywhere,
+   importance deciding among those alike, then the nearer. Whether a town typed labels an entry is decided by **geonameId** (the
    town's against the entry's labels'), not by label text; for a place typed, by nameKey against labels of geonameId 0
    (an `addr:city`, a suburb). Entries found more than once (two lists, two buckets, a bucket and a shard) are one, by
    kind, `nameKey(name)` and town.
