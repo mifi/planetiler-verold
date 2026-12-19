@@ -42,9 +42,12 @@ final class Extract {
   static final List<String> STREETS = List.of("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified",
     "residential", "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link", "living_street",
     "pedestrian", "service", "track", "road", "busway", "footway", "path", "cycleway", "bridleway", "steps");
-  /** The places that are entries themselves: those below town, and city and town (unless a cities500 town is it). */
-  static final Set<String> PLACES = Set.of("city", "town", "suburb", "quarter", "neighbourhood", "village", "hamlet",
-    "locality", "isolated_dwelling");
+  /**
+   * The places that are entries themselves: those below town, and city and town (unless a cities500 town is it), the
+   * most significant first.
+   */
+  static final List<String> PLACES = List.of("city", "town", "suburb", "village", "quarter", "neighbourhood", "hamlet",
+    "isolated_dwelling", "locality");
   /** The places an entry is labelled with when it is the nearest. */
   static final Set<String> LABEL_PLACES = Set.of("suburb", "village");
   /** The tags a POI's type is the value of, the first present. */
@@ -90,6 +93,17 @@ final class Extract {
     }
     String s = v.toString().strip();
     return s.isEmpty() ? null : s;
+  }
+
+  /**
+   * How significant a type is among an entry's, smaller first: a street is the most important of its ways' highway
+   * types, a place the most significant of its place types (a village merged with a locality of its name stays a
+   * village).
+   */
+  static int significance(String type) {
+    int i = STREETS.indexOf(type);
+    i = i >= 0 ? i : PLACES.indexOf(type);
+    return i >= 0 ? i : Integer.MAX_VALUE;
   }
 
   /** A name record's bytes but its position (which {@link SearchArchive.NameRecord} reads). */

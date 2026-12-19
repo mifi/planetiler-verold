@@ -14,6 +14,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -95,7 +96,7 @@ public final class SearchArchive {
     int most = arguments.getInteger("word_most", "the most entries a word lists", 2000);
     int top = arguments.getInteger("word_top", "the entries a split bucket keeps for its prefix", 200);
     double wordPlan = arguments.getDouble("word_plan", "a word bucket's gzipped size planned as a share of its raw",
-      0.31);
+      0.5);
     long sortBytes = arguments.getLong("sort_chunk_bytes", "how much a sort holds in memory", 512L << 20);
     double nameWeight = arguments.getDouble("name_weight", "gzipped bytes a name record is planned at", 6.5);
     double numberWeight = arguments.getDouble("number_weight", "gzipped bytes an address is planned at", 4.2);
@@ -103,6 +104,8 @@ public final class SearchArchive {
       "the towns of this many people or more are found by their alternate names too", TOWN_ALTERNATES_POPULATION);
     boolean madeTmp = !Files.exists(tmp);
     Files.createDirectories(tmp);
+    removeOwn(tmp);
+    Path partial = output.resolveSibling(output.getFileName() + ".partial");
     long t0 = System.nanoTime();
     try (
       KeySort names = new KeySort(tmp, "names", sortBytes);
@@ -159,17 +162,32 @@ public final class SearchArchive {
       try (DataFile data = build.new DataFile(tmp.resolve("words.data"), Shards.WORDS)) {
         words.tiles((index, gz) -> data.add(Cells.numbered(WORD_ZOOM, index), 1, gz));
       }
-      build.write(output, source, words.buckets.size(), most, top);
+      build.write(partial, source, words.buckets.size(), most, top);
+      Files.move(partial, output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
       log(t0, "wrote %s, %d bytes", output, Files.size(output));
     } finally {
-      for (String name : List.of("ways.bin", "words.bodies", "words.data", "names.data", "numbers.data")) {
-        Files.deleteIfExists(tmp.resolve(name));
-      }
+      Files.deleteIfExists(partial);
+      removeOwn(tmp);
       if (madeTmp) {
         try (var left = Files.list(tmp)) {
           if (left.findAny().isEmpty()) {
             Files.delete(tmp);
           }
+        }
+      }
+    }
+  }
+
+  /** What a build keeps in its temp directory: the ways, the sorts' chunks and the layers' data. */
+  private static final java.util.regex.Pattern OWN = java.util.regex.Pattern.compile(
+    "ways\\.bin|words\\.bodies|(words|names|numbers)\\.data|(names|numbers|postcodes|parts|keys)-\\d+\\.bin");
+
+  /** Removes what a build keeps in a temp directory, also what one killed before its end left there. */
+  private static void removeOwn(Path tmp) throws IOException {
+    try (var files = Files.list(tmp)) {
+      for (Path f : files.toList()) {
+        if (OWN.matcher(f.getFileName().toString()).matches()) {
+          Files.delete(f);
         }
       }
     }
@@ -601,8 +619,7 @@ public final class SearchArchive {
       e.aliases.addAll(r.aliases());
       e.population = Math.max(e.population, r.population());
       e.qid = Math.max(e.qid, r.qid());
-      // a street is called what the most important of its ways is
-      if (r.kind() == Shards.STREET && Extract.STREETS.indexOf(r.type()) < Extract.STREETS.indexOf(e.type)) {
+      if (Extract.significance(r.type()) < Extract.significance(e.type)) {
         e.type = r.type();
       }
     }

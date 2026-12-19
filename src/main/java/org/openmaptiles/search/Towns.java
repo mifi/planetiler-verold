@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * GeoNames' cities500 (every populated place of 500 people or more, CC BY 4.0: credit GeoNames) with their first-level
@@ -21,13 +22,14 @@ public final class Towns {
   final String[] ascii;
   final String[] alternates;
   final String[] country;
-  final String[] admin1;
   /** The GeoNames feature code: PPL, PPLA, PPLC ... */
   final String[] feature;
   /** {@link Fold#nameKey} of the name. */
   final String[] key;
   /** The region, or null. */
   final Shards.Region[] region;
+  /** Whether it is a city section, which labels nothing. */
+  final boolean[] section;
   final long[] id;
   final long[] population;
   final int[] lon5;
@@ -39,11 +41,11 @@ public final class Towns {
     feature = new String[n];
     key = new String[n];
     region = new Shards.Region[n];
+    section = new boolean[n];
     name = new String[n];
     ascii = new String[n];
     alternates = new String[n];
     country = new String[n];
-    admin1 = new String[n];
     id = new long[n];
     population = new long[n];
     lon5 = new int[n];
@@ -57,13 +59,29 @@ public final class Towns {
       lat5[i] = (int) Math.round(Double.parseDouble(c[4]) * 1e5);
       lon5[i] = (int) Math.round(Double.parseDouble(c[5]) * 1e5);
       country[i] = c[8];
-      admin1[i] = c[10];
       feature[i] = c[7];
+      section[i] = SECTIONS.contains(feature[i]);
       key[i] = Fold.nameKey(name[i]);
-      region[i] = regions.get(country[i] + "." + admin1[i]);
-      population[i] = c[14].isEmpty() ? 0 : Long.parseLong(c[14]);
+      region[i] = regions.get(country[i] + "." + c[10]);
+      population[i] = c[14].isEmpty() || Long.parseLong(c[14]) == 0 ? floor(feature[i]) : Long.parseLong(c[14]);
       grid.computeIfAbsent(gridKey(gx(lon5[i] / 1e5), gy(lat5[i] / 1e5)), k -> new ArrayList<>()).add(i);
     }
+  }
+
+  /** City sections (GeoNames PPLX): entries of their own, but no town labels an entry with. */
+  static final Set<String> SECTIONS = Set.of("PPLX");
+
+  /**
+   * The population of a town cities500 gives none (30,566 of them, 69 capitals of a first-level region): by its feature
+   * code, a capital 100,000, a region's capital 50,000, a second-level one's 10,000, others 1,000.
+   */
+  static long floor(String feature) {
+    return switch (feature) {
+      case "PPLC" -> 100_000;
+      case "PPLA" -> 50_000;
+      case "PPLA2" -> 10_000;
+      default -> 1_000;
+    };
   }
 
   /** The common abbreviations of Canada's and Australia's regions, by country.admin1; the US's are their codes. */
@@ -154,7 +172,10 @@ public final class Towns {
     return false;
   }
 
-  /** The nearest town to a position in 1e-5 degrees (distance on the local plane), or -1 if none within 20°. */
+  /**
+   * The nearest town but a city section to a position in 1e-5 degrees (distance on the local plane), or -1 if none
+   * within 20°.
+   */
   public int nearest(int lon5, int lat5) {
     double lon = lon5 / 1e5, lat = lat5 / 1e5, cos = Math.max(0.05, Math.cos(Math.toRadians(lat)));
     int x0 = gx(lon), y0 = gy(lat), best = -1;
@@ -173,6 +194,9 @@ public final class Towns {
             continue;
           }
           for (int i : here) {
+            if (section[i]) {
+              continue;
+            }
             double ddx = dLon5(this.lon5[i], lon5) / 1e5 * cos, ddy = (this.lat5[i] - lat5) / 1e5,
               d = ddx * ddx + ddy * ddy;
             if (d < bestD || (d == bestD && i < best)) {

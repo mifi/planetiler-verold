@@ -31,7 +31,7 @@ class SearchArchiveMonacoTest {
   private static final int MOST = 40;
   @TempDir
   static Path tmpDir;
-  private static TestArchive whole, parts;
+  private static TestArchive whole, parts, resplit;
 
   /** A cities500 file: Monaco's towns, and many made-up ones far off sharing names, to fill the word index. */
   static Path cities(Path dir) throws Exception {
@@ -66,8 +66,13 @@ class SearchArchiveMonacoTest {
   static void build() throws Exception {
     Path osm = TestUtils.extractPathToResource(tmpDir, "monaco-latest.osm.pbf");
     Path cities = cities(tmpDir), admin1 = admin1(tmpDir);
+    // planned at a hundredth of its size, the word index is one bucket until it is written: every split a re-split
+    Path out = tmpDir.resolve("resplit.pmtiles");
+    SearchArchive.run(Arguments.of("osm_path", osm, "cities", cities, "admin1", admin1, "output", out, "tmpdir",
+      tmpDir.resolve("tmp-resplit"), "word_bytes", WORD_BYTES, "word_most", MOST, "word_top", 20, "word_plan", 0.001));
+    resplit = new TestArchive(Files.readAllBytes(out));
     for (var whole : List.of(true, false)) {
-      Path out = tmpDir.resolve(whole ? "whole.pmtiles" : "parts.pmtiles");
+      out = tmpDir.resolve(whole ? "whole.pmtiles" : "parts.pmtiles");
       SearchArchive.run(Arguments.of("osm_path", osm, "cities", cities, "admin1", admin1, "output", out, "tmpdir",
         tmpDir.resolve("tmp-" + whole), "threads", 2, "shard_bytes", whole ? 10_000_000 : 400, "word_bytes",
         whole ? 10_000_000 : WORD_BYTES, "word_most", whole ? 2000 : MOST, "word_top", 20));
@@ -234,7 +239,7 @@ class SearchArchiveMonacoTest {
 
   @Test
   void testEveryKeysEntriesAreInTheBucketItsLookupFinds() {
-    for (TestArchive a : List.of(whole, parts)) {
+    for (TestArchive a : List.of(whole, parts, resplit)) {
       List<String> keys = a.bucketKeys();
       assertEquals(a.metadata().get("layers").get("words").get("buckets").asInt(), keys.size());
       assertEquals("", keys.getFirst());
@@ -274,6 +279,47 @@ class SearchArchiveMonacoTest {
 
   @Test
   void testWordBucketsAreSmallUnlessOneKeysListIs() {
+    for (TestArchive a : List.of(parts, resplit)) {
+      bucketsAreSmallUnlessOneKeysListIs(a);
+    }
+  }
+
+  /**
+   * In each bucket: an entry is there for a key of its name or of an alias the bucket kept, or for the bucket's top
+   * (only a split bucket's, not the root's, at most {@code top} of them); an alias is kept for a key in this bucket or,
+   * for a top entry, one that begins with the bucket key.
+   */
+  @Test
+  void testTopsAndAliasesPerBucket() {
+    for (TestArchive a : List.of(parts, resplit)) {
+      List<String> keys = a.bucketKeys();
+      int tops = 0;
+      for (int b = 0; b < keys.size(); b++) {
+        String bucketKey = keys.get(b);
+        int index = b;
+        boolean split = keys.stream().anyMatch(k -> k.length() > bucketKey.length() && k.startsWith(bucketKey));
+        int topOnly = 0;
+        for (var e : a.bucket(b).entries()) {
+          boolean listed = Fold.keys(e.name()).stream().anyMatch(k -> a.bucketOf(k) == index);
+          for (String alias : e.aliases()) {
+            boolean here = Fold.keys(alias).stream().anyMatch(k -> a.bucketOf(k) == index);
+            listed |= here;
+            assertTrue(here || Fold.keys(alias).stream().anyMatch(k -> k.startsWith(bucketKey)),
+              alias + " kept in " + bucketKey);
+          }
+          topOnly += listed ? 0 : 1;
+        }
+        assertTrue(topOnly == 0 || (split && !bucketKey.isEmpty() && topOnly <= 20), bucketKey + ": " + topOnly);
+        tops += topOnly;
+      }
+      assertTrue(tops > 0, "no top entries");
+    }
+    var monako = whole.bucket(0).entries().stream().filter(e -> e.name().equals("Monaco") &&
+      e.kind() == Shards.TOWN).findFirst().orElseThrow();
+    assertEquals(List.of("Monako", "Μονακό"), monako.aliases());
+  }
+
+  private static void bucketsAreSmallUnlessOneKeysListIs(TestArchive parts) {
     List<String> keys = parts.bucketKeys();
     assertTrue(keys.size() > 10, "buckets " + keys.size());
     assertTrue(keys.stream().anyMatch(k -> k.length() >= 2), "no bucket split twice");

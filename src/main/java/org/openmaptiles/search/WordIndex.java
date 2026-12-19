@@ -263,8 +263,8 @@ final class WordIndex {
   }
 
   /**
-   * Parts of one identity as one entry: the name, type and first point of the one with the most house numbers (then
-   * points); a street of the most important type among them; their points, aliases and refs together.
+   * Parts of one identity as one entry: the name and first point of the one with the most house numbers (then points);
+   * the most significant type among them ({@link Extract#significance}); their points, aliases and refs together.
    */
   private static Part combine(List<Part> list) {
     list.sort(Comparator.comparingLong((Part p) -> -p.numbers).thenComparingInt(p -> -p.points.size())
@@ -279,7 +279,7 @@ final class WordIndex {
     Set<String> aliases = new LinkedHashSet<>();
     Set<Shards.Point> points = new LinkedHashSet<>();
     for (Part p : list) {
-      if (p.kind == Shards.STREET && Extract.STREETS.indexOf(p.type) < Extract.STREETS.indexOf(m.type)) {
+      if (Extract.significance(p.type) < Extract.significance(m.type)) {
         m.type = p.type;
       }
       aliases.addAll(p.aliases);
@@ -398,7 +398,7 @@ final class WordIndex {
   }
 
   /** One key's list: its first {@code most} entries, and how many it has in all. */
-  private record KeyList(String key, List<Entry> kept, long total) {
+  record KeyList(String key, List<Entry> kept, long total) {
     long bytes() {
       long n = key.length();
       for (Entry e : kept) {
@@ -409,7 +409,7 @@ final class WordIndex {
   }
 
   /** The keys sort, a key's list at a time. */
-  private Iterable<KeyList> lists(KeySort keys) {
+  Iterable<KeyList> lists(KeySort keys) {
     return () -> new Iterator<>() {
       final Iterator<KeySort.Item> items = keys.iterator();
       KeySort.Item next = items.hasNext() ? items.next() : null;
@@ -591,56 +591,74 @@ final class WordIndex {
     }
   }
 
-  /** Writes a bucket, first splitting off its largest child while it is over {@code wordBytes} gzipped. */
+  /**
+   * Writes a bucket. While it comes out over {@code wordBytes} gzipped, splits off its children, the largest first,
+   * until what stays is planned under it at the ratio this bucket gzipped at; then tries again.
+   */
   private void finish(Bucket b) throws IOException {
     for (;;) {
-      byte[] body = body(b);
-      int gz = Shards.gzip(body).length;
-      if (gz <= wordBytes) {
-        write(b, body, gz);
-        return;
-      }
+      Body body = body(b);
+      int gz = Shards.gzip(body.bytes()).length;
       Map<String, Long> children = new HashMap<>();
+      long stays = 0;
       for (KeyList list : b.lists.values()) {
+        stays += list.bytes();
         if (list.key().length() > b.key.length()) {
           int end = b.key.length() + Character.charCount(list.key().codePointAt(b.key.length()));
           children.merge(list.key().substring(0, end), list.bytes(), Long::sum);
         }
       }
-      if (children.isEmpty()) {
+      if (gz <= wordBytes || children.isEmpty()) {
         write(b, body, gz);
         return;
       }
-      String largest = children.entrySet().stream()
-        .min(Comparator.comparingLong((Map.Entry<String, Long> c) -> -c.getValue()).thenComparing(Map.Entry::getKey))
-        .orElseThrow().getKey();
-      Bucket child = new Bucket(largest);
-      for (var it = b.lists.values().iterator(); it.hasNext();) {
-        KeyList list = it.next();
-        if (list.key().startsWith(largest)) {
-          child.lists.put(list.key(), list);
-          it.remove();
+      double ratio = (double) gz / stays;
+      List<Map.Entry<String, Long>> largestFirst = new ArrayList<>(children.entrySet());
+      largestFirst.sort(Comparator.comparingLong((Map.Entry<String, Long> c) -> -c.getValue())
+        .thenComparing(Map.Entry::getKey));
+      for (var c : largestFirst) {
+        splitOff(b, c.getKey());
+        stays -= c.getValue();
+        if (stays * ratio <= wordBytes) {
+          break;
         }
       }
-      child.lists.values().forEach(l -> child.top.offer(l.kept()));
-      b.split = true;
-      buckets.put(largest, null);
-      finish(child);
     }
   }
 
-  private void write(Bucket b, byte[] body, int gz) throws IOException {
+  /** Makes a child of a bucket a bucket of its own, with the keys that begin with it. */
+  private void splitOff(Bucket b, String key) throws IOException {
+    Bucket child = new Bucket(key);
+    for (var it = b.lists.values().iterator(); it.hasNext();) {
+      KeyList list = it.next();
+      if (list.key().startsWith(key)) {
+        child.lists.put(list.key(), list);
+        it.remove();
+      }
+    }
+    child.lists.values().forEach(l -> child.top.offer(l.kept()));
+    b.split = true;
+    buckets.put(key, null);
+    finish(child);
+  }
+
+  private void write(Bucket b, Body body, int gz) throws IOException {
     for (KeyList list : b.lists.values()) {
       plannedBytes += list.bytes();
     }
     gzippedBytes += gz;
-    bodies.write(body);
-    buckets.put(b.key, new long[]{bodiesAt, body.length});
-    bodiesAt += body.length;
+    copies += body.entries();
+    bucketEntriesMost = Math.max(bucketEntriesMost, body.entries());
+    bodies.write(body.bytes());
+    buckets.put(b.key, new long[]{bodiesAt, body.bytes().length});
+    bodiesAt += body.bytes().length;
   }
 
+  /** A bucket's tile but its header, and how many entries it holds. */
+  private record Body(byte[] bytes, int entries) {}
+
   /** A bucket's tile but its header: the cut table and the entry columns. */
-  private byte[] body(Bucket b) {
+  private Body body(Bucket b) {
     Map<Long, Entry> listed = new LinkedHashMap<>();
     List<Shards.CutKey> cut = new ArrayList<>();
     for (KeyList list : b.lists.values()) {
@@ -685,9 +703,8 @@ final class WordIndex {
       entries.add(new Shards.Entry(e.name, e.kind, e.type, aliases, mine, e.numbers, List.of(e.first), refs,
         e.importance, e.population));
     }
-    copies += entries.size();
-    bucketEntriesMost = Math.max(bucketEntriesMost, entries.size());
-    return Shards.wordsBody(new Shards.WordBucket(0, cut, List.copyOf(labels.keySet()), entries));
+    return new Body(Shards.wordsBody(new Shards.WordBucket(0, cut, List.copyOf(labels.keySet()), entries)),
+      entries.size());
   }
 
   /** The label a ref's town is: the town, or an empty one where it has none. */
