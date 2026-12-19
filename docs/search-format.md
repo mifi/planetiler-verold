@@ -171,7 +171,7 @@ n × u population                                         a town's or place's po
     aliases are `asciiname` and, from `--town-alternates-population` (15,000) up, its alternate names; a smaller town
     is keyed by its name and `asciiname` only. Its first label is itself (its name, geonameId and country), so a town
     shows its country and region as every other entry does. City sections (feature code PPLX, 10,844 of them) are
-    town entries too, but label nothing else (**Labels**).
+    town entries too, but label nothing else (**Labels**), as are historical, abandoned and destroyed towns.
   - **POI**: a node, way or relation with `name` and `wikidata` that is none of the above; type its first tag of
     `tourism`, `historic`, `natural`, `leisure`, `amenity`, `railway`, `aeroway`, `man_made`, `building`, `boundary`,
     `place` present (`place` last, for islands, islets and the like; a place that is an entry or that a town stands for
@@ -189,7 +189,8 @@ n × u population                                         a town's or place's po
 - **A place is one entry, not two**: an OSM place whose `nameKey(name)` equals a cities500 town's within 5 km of it is
   left out (the town stands for it). So Å in Lofoten (a village, in no cities500) is a place; Lillestrøm is a town.
 - **Labels**: the first is always the nearest cities500 town that is not a city section (PPLX: "Frydenberg" is a part
-  of Oslo, not a town to label Oslo's streets with), with its geonameId and its country (ISO 3166-1 alpha-2); then
+  of Oslo, not a town to label Oslo's streets with) nor a historical, abandoned or destroyed one (PPLH, PPLQ, PPLW: 71
+  in all), with its geonameId and its country (ISO 3166-1 alpha-2); then
   in a name shard the most common `addr:city` of the entry's addresses, if its nameKey differs; then the nearest OSM
   `place=suburb|village` within 5 km of the entry's first point, if its nameKey differs from both and from the
   entry's name. A label other than a cities500 town has geonameId 0 and its entry's country. A word bucket's entries
