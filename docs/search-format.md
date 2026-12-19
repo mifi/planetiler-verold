@@ -194,8 +194,9 @@ n × u population                                         a town's or place's po
   in a name shard the most common `addr:city` of the entry's addresses, if its nameKey differs; then the nearest OSM
   `place=suburb|village` within 5 km of the entry's first point, if its nameKey differs from both and from the
   entry's name. A label other than a cities500 town has geonameId 0 and its entry's country. A word bucket's entries
-  have the first label only (a town typed that is only a later label is found through the names layer, see
-  **Matching**). A tile's labels are distinct by text, geonameId and country; the table may also hold labels only refs
+  have the first label only, but a street joined across towns (rule 3 of **Entries across shards**) has each of its
+  towns, its own first and the others by distance (a town typed that is only a later label is found through the names
+  layer, see **Matching**). A tile's labels are distinct by text, geonameId and country; the table may also hold labels only refs
   use.
 - **Regions**: a cities500 label's region is its town's GeoNames admin1 region (none where cities500 has no admin1 code
   or the file no such line); other labels have none. `name` is the region's name ("Akershus", "Maine",
@@ -278,6 +279,13 @@ over all of them would hold:
    geonameId), else the square, else the place; else to the street, square or place of nameKey `f` and
    any town with a point nearest the ref's point if within 1 km; else it stays. An address entry left with no refs is
    gone.
+3. Then the streets of one nameKey whose points lie within 500 m of each other, chaining along the street, are one
+   entry whatever their towns (rule 1's identity no longer applies across them): their points, aliases and refs
+   together, their numbers summed, the most significant type; its name, first point and town those of the part with
+   the most numbers (then the most points); its labels its towns, its own first, then the others by their distance from
+   its first point. So "Trondheimsveien 426 Oslo" finds the number under the part labelled Kjenn. 500 m, as a street's
+   points are one a cell of about 300 m and the middles of long ways (Norway: 2,160 of 116,287 street parts joined; at
+   300 m, 1,430, and Trondheimsveien by Oslo stays in three pieces). Same-named streets farther apart stay apart.
 
 Refs stay unique through this: each number entry still has one. The build's test (SearchArchiveMonacoTest) checks
 that Monaco in one shard per layer and in many small ones merge to the same entries and house numbers. The word index
@@ -410,7 +418,7 @@ Entries are sorted most important first, then by `nameKey(name)`, kind and town 
 3. **Filter each complete list, and unite.** A word may match an entry by its label rather than by a key, so no one
    list is sure to hold every result: each complete candidate list (of a word or of a joined run) is filtered by all
    the other words, and the results are united. An entry passes when every other word matches it: is a word of its
-   name or of an alias the tile holds, or a key of it (a joined run, a piece), or a word of its town label or of its
+   name or of an alias the tile holds, or a key of it (a joined run, a piece), or a word of one of its town labels or of its
    region's name, or its region's `abbr` (the last word: begins one of those); except that one house number candidate
    may match nothing (it is then the entry's house number). Every entry holds its name, aliases, town and region, so
    this needs no further read.
@@ -422,14 +430,15 @@ Entries are sorted most important first, then by `nameKey(name)`, kind and town 
    is let go when the search is idle) is matched too, as in format 1, so the nearest of a common name ("Storgata",
    "Main Street") is found though its list was cut. Its entries are matched against all their labels, and a dropped
    word is optional there.
-5. **A town typed**, only where a word other than a house number candidate was dropped in 3, every list involved
-   was cut, the united result is empty, or a house number typed was not found (8). A town typed is a town, place or postcode among the candidates whose whole name is one word typed, or two
-   or three in a row ("new york"). For the three of them that rank highest (7), the name shards over each one's
-   **reach** are read (one more round trip) and matched with the other words, all their labels counting, a dropped word optional. The reach: the
-   square `±r` about its point, `r = clamp(0.018 · √population, 2, 25)` km (Oslo, 1,082,575: 19 km; a village with no
-   population: 2 km; a postcode: 5 km); the shards whose cells meet it, the nearest four at most. That is how "Main
-   Street, Springfield" is found where both lists were cut, and "Storgata, Lillestrøm" where Lillestrøm is only an
-   entry's `addr:city`. Norway: 11 of 3,990 name and town queries need it.
+5. **A town typed**, only where a word other than a house number candidate was dropped in 3, every list involved was
+   cut, or the united result is empty (not for a house number not found). A town typed is a town, place or postcode
+   among the candidates whose whole name is one word typed, or two or three in a row ("new york"). For the two of them
+   that rank highest (7), the name shards over each one's **reach** are read (one more round trip) and matched with the
+   other words, all their labels counting, a dropped word optional. The reach: the square `±r` about its point, `r =
+   clamp(0.018 · √population, 2, 25)` km (Oslo, 1,082,575: 19 km; a village with no population: 2 km; a postcode: 5 km);
+   the shards whose cells meet it, the nearest four at most. That is how "Main Street, Springfield" is found where both
+   lists were cut, and "Storgata, Lillestrøm" where Lillestrøm is only an entry's `addr:city`. Norway: 11 of 3,990 name
+   and town queries need it.
 6. **Short queries**: what is typed is one or two characters of a spaced script ("Å", "Y", "Ii"), or one character of a
    script without spaces ("森"; two are a piece, a whole key): only entries whose whole name (or alias) is it, from the
    start of that key's list (whole names come first, so a cut never drops them).
@@ -490,15 +499,15 @@ all (fewer split buckets) but read more a word.
 Norway's archive in all: 4.4 (names) + 8.5 (numbers) + 3.8 (words) ≈ **16.6 MB**, from 26.0 MB in format 1 (whose
 towns layer, 11.3 MB, was the planet's cities500).
 
-The builder's Norway archive (**M**, 9023878, with QRank and admin1 and all of cities500, as every build has them; 54 s
-and 2.6 GB on 4 threads): names 4.08 MB in 127 shards, numbers 8.47 MB in 298 shards, words **35.4 MB in 3,240
-buckets** (2,934 planned, 306 more split off when written), 47.9 MB in all. Its word index: 407,160 entries (109,195
-streets, 26,807 places, 11,104 address names, 360 squares, 237,393 towns, 18,889 POIs, 3,412 postcodes), 911,115
-copies in buckets; 1,906 buckets of a one-character key (1,618 of them under 8 KB: the root's thousands of first
-characters from towns' alternate names), a bucket p50 3.4 KB, p90 34 KB; over `--word-bytes` only where one key's list
-of 2,000 towns is ("de" 106 KB, "la" 94 KB, "san" 87 KB, "er", "si", "el"; a lower `--word-most` would bring them
-under, at the cost of every list). With Norway's 633 towns only: words 4.78 MB in 237 buckets, p50 21.8 KB, at most
-42 KB (planned at 0.5, they gzip at 0.33).
+The builder's Norway archive (**M**, with rule 3, with QRank and admin1 and all of cities500, as every build has them;
+52 s and 2.7 GB on 4 threads): names 4.08 MB in 127 shards, numbers 8.47 MB in 298 shards, words **35.4 MB in 3,251
+buckets** (2,967 planned, 284 more split off when written), 47.9 MB in all. Its word index: 405,124 entries (107,159
+streets (2,160 parts joined across towns), 26,807 places, 11,104 address names, 360 squares, 237,393 towns, 18,889 POIs,
+3,412 postcodes), 909,269 copies in buckets; 1,906 buckets of a one-character key (1,618 of them under 8 KB: the root's
+thousands of first characters from towns' alternate names), a bucket p50 3.4 KB, p90 34 KB; over `--word-bytes` only
+where one key's list of 2,000 towns is ("de" 106 KB, "la" 94 KB, "san" 87 KB, "er", "si", "el"; a lower `--word-most`
+would bring them under, at the cost of every list). With Norway's 633 towns only: words 4.78 MB in 237 buckets, p50 21.8
+KB, at most 42 KB (planned at 0.5, they gzip at 0.33).
 
 Search (**M**: a simulation of steps 1–3 and 6 over Norway's buckets, `/Volumes/SSD/search-7/sim2.mjs`; 4,000 random
 entries, and for the rarer cases a sample of each; found / asked):
@@ -549,8 +558,14 @@ Kanto), so about 4 buckets a name instead of 1. The countries that write so (JP,
 Regions (**M**, Norway: its 15 counties of 2024, all 633 towns with one): names +0.1%, words +4.2% (+0.15 MB); planet
 **E** +4% of the word index, about +50 MB (in the estimate above), and a few MB in names.
 
+**At most 12 tile reads a search** (after the header, root directory and key list; held tiles are not read again): a
+search that would read more stops there and its results are marked incomplete. The client enforces it. Tiles are at most
+64 KB (a word bucket; a few lists of 2,000 towns, 107 KB) or about 125 KB (a name or number shard, 1.25 × `--shard-bytes`),
+so no search reads more than about 1.5 MB.
+
 Reads (a round trip is a set of reads made at once; after the header, root directory and the key list (read when the
-search box opens), each read once a session; a leaf directory now and then):
+search box opens), each read once a session; a leaf directory now and then). Worst case: by the cap and the largest
+tiles above:
 
 |                                           search                                           |                     reads                     | round trips | bytes (Norway **M**; planet **E** about the same, buckets fuller) |
 |--------------------------------------------------------------------------------------------|-----------------------------------------------|-------------|-------------------------------------------------------------------|
@@ -558,7 +573,12 @@ search box opens), each read once a session; a leaf directory now and then):
 | a street, a place, a town, a postcode ("Storgata", "Tromsø", "0150")                       | 1 bucket (+ the camera's shard, held)         | 1           | 3–62 KB (Storgata 47, Tromsø 32, 0150 3)                          |
 | two to four words ("Storgata Lillestrøm", "Stasjonsmester Frosts gate Askim", "0150 Oslo") | 1 bucket a word                               | 1           | 33–160 KB                                                         |
 | … with a house number ("Karl Johans gate 22")                                              | + 1 number shard                              | 2           | 132 KB + 30–65 KB                                                 |
-| … where all lists are cut ("Main Street 12, Springfield") or a word is only a later label  | + 1–4 name shards about each of up to 3 towns | 2–3         | + 30–1,200 KB                                                     |
+| … where all lists are cut ("Main Street 12, Springfield") or a word is only a later label  | + 1–4 name shards about each of up to 2 towns | 2–3         | + 30–1,000 KB                                                     |
+
+Worst case a search kind (reads, bytes): where am I 1, 125 KB; one word 1 bucket, 107 KB; two to four words their
+buckets and joined runs' (four words: 4 + 3 + 2 at most), 9, 600 KB; with a house number, + the number shards of the
+refs tried, up to the cap; a town typed, + 4 name shards about each of 2 towns (8, 1 MB), up to the cap; any search 12
+reads, about 1.5 MB.
 
 A query word typed letter by letter reads a new bucket only when it passes a bucket key's length (Norway: at most the
 third character). Decoding (**M**, Node, the largest Norway bucket as JS objects): about 0.5 KB an entry, so ≤ 1.7 MB a
@@ -572,8 +592,9 @@ closes, as format 1's shards.
   written without spaces, the archive found beside the tiles.
 - The builder (`search` branch, from 0718ad4) and the client were then written against it; the "Format:" commits
   since record what they found: a postcode's one label, POIs of type `place`, re-splitting, `--word-plan`, city
-  sections labelling nothing, towns' population floor, the merged type, rule 2's kinds, and the client's matching
-  (step 5 also on an empty result or a house number not found, transliteration of a word that matched nothing, the
+  sections labelling nothing, towns' population floor, the merged type, rule 2's kinds, rule 3 (a street joined across
+  towns), the cap of 12 reads a search, and the client's matching
+  (step 5 also on an empty result, transliteration of a word that matched nothing, the
   whole-name bonus only with the entry's own house number, the camera's cell only, a dropped word optional in
   shards).
 
