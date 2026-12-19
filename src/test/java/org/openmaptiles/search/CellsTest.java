@@ -58,7 +58,7 @@ class CellsTest {
       assertEquals(first, min);
       assertEquals(first + run - 1, max);
     }
-    assertEquals(cell, Cells.cellOf(first, run, layerZoom));
+    assertEquals(cell, cellOf(first, run, layerZoom));
   }
 
   @Test
@@ -109,7 +109,7 @@ class CellsTest {
     for (long id : ids) {
       Pmtiles.Entry e = find(entries, id);
       assertTrue(e != null, "no shard for " + id);
-      var cell = Cells.cellOf(e.tileId(), e.runLength(), layer);
+      var cell = cellOf(e.tileId(), e.runLength(), layer);
       long weightIn = 0;
       for (int i = 0; i < 3; i++) {
         if (ids[i] >= e.tileId() && ids[i] < e.tileId() + e.runLength()) {
@@ -125,5 +125,13 @@ class CellsTest {
     }
     // nothing for a place with no weight
     assertEquals(null, find(entries, Cells.tileIdAt(0, 0, layer)));
+  }
+
+  /** The cell a directory entry stands for: the inverse of {@link Cells.Cell#first} and its run length. */
+  private static Cells.Cell cellOf(long first, long runLength, int layerZoom) {
+    int z = layerZoom - Long.numberOfTrailingZeros(runLength) / 2;
+    var c = com.onthegomap.planetiler.geo.TileCoord
+      .hilbertDecode(Cells.base(z) + ((first - Cells.base(layerZoom)) >> (2 * (layerZoom - z))));
+    return new Cells.Cell(c.z(), c.x(), c.y());
   }
 }

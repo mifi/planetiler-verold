@@ -64,13 +64,6 @@ public final class Cells {
     return 1L << (2 * z);
   }
 
-  /** The cell a directory entry stands for: the inverse of {@link Cell#first} and {@link Cell#runLength}. */
-  public static Cell cellOf(long first, long runLength, int layerZoom) {
-    int z = layerZoom - Long.numberOfTrailingZeros(runLength) / 2;
-    TileCoord c = TileCoord.hilbertDecode(base(z) + ((first - base(layerZoom)) >> (2 * (layerZoom - z))));
-    return new Cell(c.z(), c.x(), c.y());
-  }
-
   /** The tile x of a longitude at zoom z (web mercator), clamped to the world. */
   public static int tileX(double lon, int z) {
     long n = 1L << z;

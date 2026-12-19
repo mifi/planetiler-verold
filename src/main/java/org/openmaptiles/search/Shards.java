@@ -272,10 +272,6 @@ public final class Shards {
 
   // ---- word buckets and the key list ----
 
-  public static byte[] encode(WordBucket bucket) {
-    return new Bytes.Out().raw(wordsHeader(bucket.index()), false).raw(wordsBody(bucket), false).bytes();
-  }
-
   /** A word bucket's header: format, layer, its number. */
   static byte[] wordsHeader(int index) {
     return new Bytes.Out().u(FORMAT).u(WORDS).u(index).bytes();

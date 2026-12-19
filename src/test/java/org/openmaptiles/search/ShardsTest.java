@@ -64,8 +64,9 @@ class ShardsTest {
           List.of(), 42, 0),
         entry("Karl Johans gate", Shards.STREET, "pedestrian", List.of(), List.of(0), 120,
           List.of(p(1_074_200, 5_991_300)), List.of(new Shards.NumberRef(p(1_074_200, 5_991_300), 0, 120)), 57, 0)));
-    assertEquals(bucket, Shards.decodeWords(Shards.encode(bucket)));
-    assertEquals(bucket, Shards.decodeWords(Shards.gunzip(Shards.gzip(Shards.encode(bucket)))));
+    byte[] raw = new Bytes.Out().raw(Shards.wordsHeader(41), false).raw(Shards.wordsBody(bucket), false).bytes();
+    assertEquals(bucket, Shards.decodeWords(raw));
+    assertEquals(bucket, Shards.decodeWords(Shards.gunzip(Shards.gzip(raw))));
   }
 
   @Test

@@ -122,8 +122,5 @@ final class Bytes {
       return v;
     }
 
-    boolean more() {
-      return pos < b.length;
-    }
   }
 }
