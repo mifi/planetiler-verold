@@ -456,8 +456,12 @@ Entries are sorted most important first, then by `nameKey(name)`, kind and town 
    reach. Rank, distance by kind: a street, an address name or a square loses 20 · log10(1 + km) to the camera and
    40 · log10(km / 50) more past 50 km, so its whole name typed (+40, +10, +10) outranks a partial match of equal
    importance at the camera within about 90 km, never past 100; a town, place, POI or postcode loses 10 · log10(1 + km),
-   20 at most, never as much as its whole name typed gains, so a town or landmark typed is found first from anywhere,
-   importance deciding among those alike, then the nearer. Whether a town typed labels an entry is decided by **geonameId** (the
+   40 at most (reached some 10,000 km off), never as much as its whole name typed gains, so a town or landmark typed
+   is found first from anywhere, and of two alike the nearer unless the further is markedly more important. A whole
+   match on an alias alone ranks 10 below one on the entry's own name, so a name typed finds its own bearer before a
+   town of which it is an alternate name, while a far town found by an alternate name alone still ranks high; a town
+   typed adds +20 only to an entry it labels by a word that the entry's own name (or the alias it matched by) did not
+   match. Whether a town typed labels an entry is decided by **geonameId** (the
    town's against the entry's labels'), not by label text; for a place typed, by nameKey against labels of geonameId 0
    (an `addr:city`, a suburb). Entries found more than once (two lists, two buckets, a bucket and a shard) are one, by
    kind, `nameKey(name)` and town.
@@ -603,6 +607,11 @@ A query word typed letter by letter reads a new bucket only when it passes a buc
 third character). Decoding (**M**, Node, the largest Norway bucket as JS objects): about 0.5 KB an entry, so ≤ 1.7 MB a
 bucket; a client keeps a few (**E**: six buckets and four name shards, under 15 MB) and lets them go when the picker
 closes, as format 1's shards.
+
+## Open questions
+
+- POI importance from QRank seems low for some landmarks: "Oslo lufthavn" gets 37 against a nearby footway's 45, so
+  "oslo airport" typed in Oslo lists the footway first. To be tuned on the planet build.
 
 ## History
 
