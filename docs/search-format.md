@@ -406,6 +406,14 @@ Entries are sorted most important first, then by `nameKey(name)`, kind and town 
   karljohansgate, a key of "Karl Johans gate"; "rue de lodeon"). A joined run that is a key of an entry stands for its
   words there. Its bucket is mostly one already read for its first word (Norway: no extra bucket in 3,988 name and
   town queries; with the planet's longer bucket keys, sometimes one more, in the same round trip).
+- **What is read of what is typed**: its first 100 characters and 8 words (a pasted paragraph reads no more than an
+  address).
+- **A letter after a number**: a single letter typed apart after a word of digits is part of that house number ("35
+  b" as 35b, "17 A" as 17a); where nothing is found so, the words are read apart again ("0150 Å").
+- **Countries typed**: a word of the name of a label's country matches it: the client's list of names (English and the
+  country's own language's names, "Norway", "Norge", and a few short forms, "USA", "UK"). A country is typed after the
+  name, so such a word counts only after the last word the name matched ("Norway House" is the town in Manitoba, not a
+  house in Norway).
 
 **A search** (for words typed in any order, the last a prefix):
 
@@ -445,13 +453,21 @@ Entries are sorted most important first, then by `nameKey(name)`, kind and town 
 7. **Rank** (starting values, the client's to tune): `importance + 40` if the whole name (or an alias) is what was
    typed (where a word is left over as a house number, only if it is one of the entry's own) `+ 10` if it is so unfolded too (Å before A; lower case compared) `+ 10` if every word matched a whole word
    `+ 20` if a town typed labels it `+ 10` if a region typed is its region `+ 20` if it is within a typed postcode's
-   reach `− 20 · log10(1 + km to the camera)`. Whether a town typed labels an entry is decided by **geonameId** (the
+   reach, less a distance to the camera that weighs more the farther off: a whole name typed ranks above a nearer partial
+   match of the same importance within about 50 km, and below it beyond about 100 km (the constants are the client's). Whether a town typed labels an entry is decided by **geonameId** (the
    town's against the entry's labels'), not by label text; for a place typed, by nameKey against labels of geonameId 0
    (an `addr:city`, a suburb). Entries found more than once (two lists, two buckets, a bucket and a shard) are one, by
    kind, `nameKey(name)` and town.
-8. **House number**: along the refs of the best few found with numbers, nearest the camera first: the number shard at
-   the ref point (one read), its entry of that nameKey and the ref's label's geonameId, and in it the house number
-   candidate the entry left over.
+8. **House number**: looked up only where the best result left a house number candidate over, in the best three found
+   with numbers, along their refs nearest the camera first (a street joined across towns, rule 3, has every town's):
+   the number shard at the ref point (one read), its entry of that nameKey and the ref's label's geonameId, and in it
+   the house number as typed in any of them before one only like it (17 for 17A). A house number not found reads
+   nothing more.
+9. **Bounds**: at most 12 tile reads a search (buckets, name and number shards; the key list is read when the search
+   box opens), at most the 6 buckets the client holds, and about 2 towns typed read (5); what was found when they run
+   out is marked incomplete (**Sizes and reads**).
+10. **"A town would find more"**: where a word typed whole had its list cut and no town was typed, the client says that
+    typing a town would find more.
 
 ## Sizes and reads
 
