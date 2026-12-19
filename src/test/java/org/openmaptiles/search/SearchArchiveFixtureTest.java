@@ -57,6 +57,9 @@ class SearchArchiveFixtureTest {
     Files.write(cities, List.of(
       town(1001, "Alpha", "PPL", "NO", "32", 60.0, 10.0, 50_000),
       town(1002, "Alpha Sentrum", "PPLX", "NO", "32", 60.0012, 10.0016, 0),
+      town(1005, "Gamle Alpha", "PPLH", "NO", "32", 60.0011, 10.0013, 0),
+      town(1006, "Øde Alpha", "PPLQ", "NO", "32", 60.0011, 10.0014, 0),
+      town(1007, "Brente Alpha", "PPLW", "NO", "32", 60.0011, 10.0015, 0),
       town(1003, "Beta", "PPLA2", "SE", "22", 60.0, 12.0, 0),
       town(1004, "Portland", "PPL", "US", "ME", 43.66, -70.26, 66_000)));
     Files.writeString(admin1, "NO.32\tAkershus\tAkershus\t3162656\nUS.ME\tMaine\tMaine\t4971068\n");
@@ -131,8 +134,12 @@ class SearchArchiveFixtureTest {
     assertEquals(10_000, byName.get("Beta").getFirst().population());
     // a city section is an entry of its own, but labels nothing
     assertEquals(Shards.TOWN, byName.get("Alpha Sentrum").getFirst().kind());
-    assertFalse(bucket.entries().stream().anyMatch(e -> e.kind() != Shards.TOWN &&
-      town.get(e).text().equals("Alpha Sentrum")));
+    // nor do historical, abandoned and destroyed towns
+    for (String notATown : List.of("Alpha Sentrum", "Gamle Alpha", "Øde Alpha", "Brente Alpha")) {
+      assertEquals(Shards.TOWN, byName.get(notATown).getFirst().kind());
+      assertFalse(bucket.entries().stream().anyMatch(e -> e.kind() != Shards.TOWN &&
+        town.get(e).text().equals(notATown)), notATown);
+    }
     assertNull(byName.get("Alpha").stream()
       .filter(e -> e.kind() == Shards.PLACE && e.points().getFirst().lat5() < 6_010_000).findFirst().orElse(null));
   }

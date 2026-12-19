@@ -68,8 +68,11 @@ public final class Towns {
     }
   }
 
-  /** City sections (GeoNames PPLX): entries of their own, but no town labels an entry with. */
-  static final Set<String> SECTIONS = Set.of("PPLX");
+  /**
+   * What is not a town to label with (GeoNames city sections, PPLX; historical, abandoned and destroyed towns, PPLH,
+   * PPLQ, PPLW): entries of their own, but no entry is labelled with them.
+   */
+  static final Set<String> SECTIONS = Set.of("PPLX", "PPLH", "PPLQ", "PPLW");
 
   /**
    * The population of a town cities500 gives none (30,566 of them, 69 capitals of a first-level region): by its feature
