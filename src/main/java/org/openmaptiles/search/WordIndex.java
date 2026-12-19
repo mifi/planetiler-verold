@@ -40,6 +40,11 @@ final class WordIndex {
   static final Set<String> MINOR_PLACES = Set.of("locality", "isolated_dwelling");
   /** How far an address entry's numbers move to an entry of their name, of any town. */
   static final double MOVE_KM = 1;
+  /**
+   * How near two streets of one name and different towns are joined as one (rule 3): their points are one a grid cell
+   * of about 300 m, and the middles of long ways, so a continuous street's parts lie up to about that far apart.
+   */
+  static final double JOIN_KM = 0.5;
 
   /** A part of an entry: one name shard's entry, a town, a POI or a postcode. */
   static final class Part {
@@ -49,6 +54,8 @@ final class WordIndex {
     final List<String> aliases = new ArrayList<>();
     /** Its town, an index into {@link Towns}, or -1. */
     int town = -1;
+    /** A street joined across towns: its other towns, nearest first. */
+    final List<Integer> towns = new ArrayList<>();
     long qid;
     long population;
     long numbers;
@@ -138,6 +145,8 @@ final class WordIndex {
     String type;
     List<String> aliases;
     int town;
+    /** A joined street's other towns, nearest first. */
+    List<Integer> towns;
     long numbers;
     Shards.Point first;
     List<Ref> refs;
@@ -154,6 +163,8 @@ final class WordIndex {
   private final double plan;
   private final Path tmp;
   final Map<Integer, Long> entriesByKind = new TreeMap<>();
+  /** Street parts joined into another of their name across towns (rule 3). */
+  long joined = 0;
   long keyCount = 0, listed = 0, cutKeys = 0, longest = 0, copies = 0, bucketEntriesMost = 0, plannedBytes = 0,
     gzippedBytes = 0;
   String longestKey = "";
@@ -236,6 +247,7 @@ final class WordIndex {
         }
       }
     }
+    join(merged);
     for (Part p : merged.values()) {
       boolean gone = (p.kind == Shards.ADDRESS && p.refs.isEmpty()) ||
         (p.numbers == 0 && p.kind == Shards.STREET && PATHS.contains(p.type) && p.qid == 0) ||
@@ -250,6 +262,7 @@ final class WordIndex {
         e.type = p.type;
         e.aliases = p.aliases;
         e.town = p.town;
+        e.towns = p.towns;
         e.numbers = p.numbers;
         e.first = p.points.getFirst();
         e.refs = p.refs;
@@ -260,6 +273,76 @@ final class WordIndex {
         writeKeys(e, keys);
       }
     }
+  }
+
+  /**
+   * Rule 3: the streets of one name whose points lie within {@link #JOIN_KM} of each other, chaining along the street,
+   * are one entry whatever their towns: the parts combined, its towns those of the parts, its own first and the others
+   * by their distance from its first point. Points meet in a grid of that size, so a common name costs its points, not
+   * their pairs.
+   */
+  private void join(Map<Long, Part> merged) {
+    List<Long> ids = new ArrayList<>();
+    merged.forEach((id, p) -> {
+      if (p.kind == Shards.STREET) {
+        ids.add(id);
+      }
+    });
+    if (ids.size() < 2) {
+      return;
+    }
+    int[] parent = new int[ids.size()];
+    for (int i = 0; i < parent.length; i++) {
+      parent[i] = i;
+    }
+    double cell = JOIN_KM / 111.32;
+    Map<Long, List<int[]>> grid = new HashMap<>();
+    for (int i = 0; i < ids.size(); i++) {
+      List<Shards.Point> points = merged.get(ids.get(i)).points;
+      for (int k = 0; k < points.size(); k++) {
+        Shards.Point p = points.get(k);
+        double lat = p.lat5() / 1e5;
+        long y = (long) Math.floor(lat / cell), x = (long) Math.floor(p.lon5() / 1e5 * Math.cos(Math.toRadians(lat)) /
+          cell);
+        for (long dy = -1; dy <= 1; dy++) {
+          for (long dx = -1; dx <= 1; dx++) {
+            for (int[] other : grid.getOrDefault(((x + dx) << 32) ^ (y + dy), List.of())) {
+              Shards.Point q = merged.get(ids.get(other[0])).points.get(other[1]);
+              if (root(parent, other[0]) != root(parent, i) &&
+                SearchArchive.km(p.lon5(), p.lat5(), q.lon5(), q.lat5()) <= JOIN_KM) {
+                parent[root(parent, other[0])] = root(parent, i);
+              }
+            }
+          }
+        }
+        grid.computeIfAbsent((x << 32) ^ y, c -> new ArrayList<>()).add(new int[]{i, k});
+      }
+    }
+    Map<Integer, List<Part>> streets = new TreeMap<>();
+    for (int i = 0; i < ids.size(); i++) {
+      streets.computeIfAbsent(root(parent, i), r -> new ArrayList<>()).add(merged.get(ids.get(i)));
+    }
+    for (List<Part> street : streets.values()) {
+      if (street.size() > 1) {
+        joined += street.size() - 1;
+        street.forEach(p -> merged.values().remove(p));
+        Part one = combine(street);
+        Shards.Point at = one.points.getFirst();
+        street.stream().map(p -> p.town).filter(t -> t >= 0 && t != one.town).distinct()
+          .sorted(Comparator.comparingDouble((Integer t) -> SearchArchive.km(towns.lon5[t], towns.lat5[t], at.lon5(),
+            at.lat5())).thenComparingInt(t -> t))
+          .forEach(one.towns::add);
+        merged.put(((long) Shards.STREET << 40) | geonameId(one.town), one);
+      }
+    }
+  }
+
+  private static int root(int[] parent, int i) {
+    while (parent[i] != i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
   }
 
   /**
@@ -340,7 +423,9 @@ final class WordIndex {
     }
     Bytes.Out payload = new Bytes.Out().u(e.id).str(e.name).u(e.kind).str(e.type).u(e.aliases.size());
     e.aliases.forEach(payload::str);
-    payload.s(e.town).u(e.numbers).i32(e.first.lon5()).i32(e.first.lat5()).u(e.refs.size());
+    payload.s(e.town).u(e.towns.size());
+    e.towns.forEach(payload::u);
+    payload.u(e.numbers).i32(e.first.lon5()).i32(e.first.lat5()).u(e.refs.size());
     e.refs.forEach(r -> payload.i32(r.point().lon5()).i32(r.point().lat5()).s(r.town()).u(r.count()));
     byte[] body = payload.u(e.importance).u(e.population).bytes();
     for (var key : aliasBytes.entrySet()) {
@@ -386,6 +471,10 @@ final class WordIndex {
       e.aliases.add(in.str());
     }
     e.town = (int) in.s();
+    e.towns = new ArrayList<>();
+    for (int i = in.ui(); i > 0; i--) {
+      e.towns.add(in.ui());
+    }
     e.numbers = in.u();
     e.first = new Shards.Point(in.i32(), in.i32());
     e.refs = new ArrayList<>();
@@ -690,8 +779,13 @@ final class WordIndex {
           }
         }
       }
-      List<Integer> mine = e.town < 0 ? List.of() :
-        List.of(labels.computeIfAbsent(towns.label(e.town), k -> labels.size()));
+      List<Integer> mine = new ArrayList<>(1 + e.towns.size());
+      if (e.town >= 0) {
+        mine.add(labels.computeIfAbsent(towns.label(e.town), k -> labels.size()));
+      }
+      for (int t : e.towns) {
+        mine.add(labels.computeIfAbsent(towns.label(t), k -> labels.size()));
+      }
       List<Shards.NumberRef> refs = new ArrayList<>(e.refs.size());
       int firstCell = numberCell.applyAsInt(e.first.lon5(), e.first.lat5());
       for (Ref r : e.refs) {

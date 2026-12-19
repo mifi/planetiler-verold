@@ -147,8 +147,8 @@ public final class SearchArchive {
       });
       parts.close();
       keys.finish();
-      log(t0, "word index entries %s (kinds 0-6); keys sort on disk %d MB", words.entriesByKind,
-        keys.diskBytes() >> 20);
+      log(t0, "word index entries %s (kinds 0-6), %d street parts joined across towns; keys sort on disk %d MB",
+        words.entriesByKind, words.joined, keys.diskBytes() >> 20);
       words.plan(keys);
       log(t0, "keys %d, listed %d, cut %d, longest %s (%d); %d bucket keys planned", words.keyCount, words.listed,
         words.cutKeys, words.longestKey, words.longest, words.buckets.size());

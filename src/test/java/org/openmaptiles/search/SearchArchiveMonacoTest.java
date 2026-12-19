@@ -112,12 +112,19 @@ class SearchArchiveMonacoTest {
     assertTrue(parts.names().size() > 3, "the small shards should part Monaco's names");
   }
 
-  /** An entry as a client knows it across tiles: kind, nameKey, town. */
-  record Id(int kind, String name, long town) {}
+  /** An entry as a client knows it across tiles: kind, nameKey, its towns (a street joined across towns has more). */
+  record Id(int kind, String name, String towns) {}
 
+  /** A name shard entry's id: its first label's town. */
   private static Id id(Shards.Entry e, List<Shards.Label> labels) {
-    return new Id(e.kind(), Fold.nameKey(e.name()), e.labels().isEmpty() ? 0 :
-      labels.get(e.labels().getFirst()).geonameId());
+    return new Id(e.kind(), Fold.nameKey(e.name()), Long.toString(e.labels().isEmpty() ? 0 :
+      labels.get(e.labels().getFirst()).geonameId()));
+  }
+
+  /** A word bucket entry's id: all its labels' towns. */
+  private static Id wordId(Shards.Entry e, List<Shards.Label> labels) {
+    var towns = e.labels().stream().map(l -> labels.get(l).geonameId()).sorted().map(String::valueOf).toList();
+    return new Id(e.kind(), Fold.nameKey(e.name()), towns.isEmpty() ? "0" : String.join(",", towns));
   }
 
   /**
@@ -145,7 +152,7 @@ class SearchArchiveMonacoTest {
       Id to = r.from();
       if (r.from().kind() == Shards.ADDRESS) {
         for (int kind : new int[]{Shards.PLACE, Shards.SQUARE, Shards.STREET}) {
-          Id same = new Id(kind, r.from().name(), r.town());
+          Id same = new Id(kind, r.from().name(), Long.toString(r.town()));
           to = points.containsKey(same) ? same : to;
         }
         if (to == r.from()) {
@@ -165,8 +172,38 @@ class SearchArchiveMonacoTest {
       }
       addresses.get(to).addAll(r.numbers());
     }
-    addresses.values().forEach(l -> l.sort(null));
     addresses.entrySet().removeIf(e -> e.getKey().kind() == Shards.ADDRESS && e.getValue().isEmpty());
+    // rule 3: streets of one name with points within 500 m, chaining, are one entry of all their towns
+    List<Id> streets = addresses.keySet().stream().filter(id -> id.kind() == Shards.STREET).toList();
+    Map<Id, Id> parent = new HashMap<>();
+    streets.forEach(id -> parent.put(id, id));
+    java.util.function.UnaryOperator<Id> root = id -> {
+      while (!parent.get(id).equals(id)) {
+        id = parent.get(id);
+      }
+      return id;
+    };
+    for (Id s1 : streets) {
+      for (Id s2 : streets) {
+        if (s1.name().equals(s2.name()) && !root.apply(s1).equals(root.apply(s2)) && points.get(s1).stream().anyMatch(
+          p -> points.get(s2).stream()
+            .anyMatch(q -> SearchArchive.km(p.lon5(), p.lat5(), q.lon5(), q.lat5()) <= 0.5))) {
+          parent.put(root.apply(s1), root.apply(s2));
+        }
+      }
+    }
+    Map<Id, List<Id>> joined = new HashMap<>();
+    streets.forEach(id -> joined.computeIfAbsent(root.apply(id), k -> new ArrayList<>()).add(id));
+    for (List<Id> street : joined.values()) {
+      if (street.size() > 1) {
+        List<String> numbers = new ArrayList<>();
+        street.forEach(id -> numbers.addAll(addresses.remove(id)));
+        var towns = street.stream().map(Id::towns).map(Long::parseLong).filter(t -> t != 0).distinct().sorted()
+          .map(String::valueOf).toList();
+        addresses.put(new Id(Shards.STREET, street.getFirst().name(), String.join(",", towns)), numbers);
+      }
+    }
+    addresses.values().forEach(l -> l.sort(null));
     return addresses;
   }
 
@@ -193,7 +230,7 @@ class SearchArchiveMonacoTest {
         List<String> numbers = new ArrayList<>();
         e.refs().forEach(r -> numbers.addAll(numbers(a, e.name(), r, bucket.labels())));
         numbers.sort(null);
-        Id id = id(e, bucket.labels());
+        Id id = wordId(e, bucket.labels());
         var before = out.put(id, numbers);
         assertTrue(before == null || before.equals(numbers), "an entry differs between buckets: " + id);
         entries.put(id, e);
@@ -225,11 +262,11 @@ class SearchArchiveMonacoTest {
     entries.keySet().forEach(id -> kinds.add(id.kind()));
     assertEquals(Set.of(Shards.STREET, Shards.SQUARE, Shards.PLACE, Shards.ADDRESS, Shards.TOWN, Shards.POI,
       Shards.POSTCODE), kinds);
-    var monaco = entries.get(new Id(Shards.TOWN, "monaco", 2993458));
+    var monaco = entries.get(new Id(Shards.TOWN, "monaco", "2993458"));
     assertEquals(List.of("Monako", "Μονακό"), monaco.aliases());
     assertEquals(32965, monaco.population());
     // a town below 15,000 people is found by its own names only
-    var beausoleil = entries.get(new Id(Shards.TOWN, "beausoleil", 3034006));
+    var beausoleil = entries.get(new Id(Shards.TOWN, "beausoleil", "3034006"));
     assertEquals(List.of(), beausoleil.aliases());
     // the small build's lists are cut, so it holds fewer; the same where it holds them
     var fromParts = wordEntries(parts, new HashMap<>());
@@ -257,8 +294,8 @@ class SearchArchiveMonacoTest {
         assertEquals(b, bucket.index());
         Set<Id> ids = new HashSet<>();
         bucket.entries().forEach(e -> {
-          ids.add(id(e, bucket.labels()));
-          entries.putIfAbsent(id(e, bucket.labels()), e);
+          ids.add(wordId(e, bucket.labels()));
+          entries.putIfAbsent(wordId(e, bucket.labels()), e);
         });
         held.put(b, ids);
         cut.put(b, new HashSet<>(bucket.cut().stream().map(Shards.CutKey::key).toList()));

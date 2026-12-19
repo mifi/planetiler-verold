@@ -61,7 +61,8 @@ class SearchArchiveFixtureTest {
       town(1006, "Øde Alpha", "PPLQ", "NO", "32", 60.0011, 10.0014, 0),
       town(1007, "Brente Alpha", "PPLW", "NO", "32", 60.0011, 10.0015, 0),
       town(1003, "Beta", "PPLA2", "SE", "22", 60.0, 12.0, 0),
-      town(1004, "Portland", "PPL", "US", "ME", 43.66, -70.26, 66_000)));
+      town(1004, "Portland", "PPL", "US", "ME", 43.66, -70.26, 66_000),
+      town(1008, "Gamma", "PPL", "NO", "32", 60.0, 10.04, 20_000)));
     Files.writeString(admin1, "NO.32\tAkershus\tAkershus\t3162656\nUS.ME\tMaine\tMaine\t4971068\n");
     // a street with three addresses and an addr:city, a suburb beside it
     street("Storgata", 60.0010, 10.0010);
@@ -76,6 +77,19 @@ class SearchArchiveFixtureTest {
     node(60.005, 10.005, Map.of("place", "town", "name", "Alpha"));
     node(60.2, 10.0, Map.of("place", "village", "name", "Alpha"));
     street("Congress Street", 43.66, -70.26);
+    // one street from Alpha to Gamma, ways of 110 m, an address at each end; another Storgata 2 km off, in Gamma
+    long last = node(60.01, 10.0, Map.of());
+    for (int i = 1; i <= 20; i++) {
+      long next = node(60.01, 10.0 + i * 0.002, Map.of());
+      WAYS
+        .add(new OsmElement.Way(nextId++, Map.of("highway", "secondary", "name", "Langveien"), LongArrayList.from(last,
+          next)));
+      last = next;
+    }
+    address("Langveien", "1", "1001", null, 60.0101, 10.002);
+    address("Langveien", "99", "1001", null, 60.0101, 10.038);
+    street("Storgata", 60.0010, 10.0390);
+    address("Storgata", "7", "1001", null, 60.0011, 10.0392);
     OsmBlockSource source = next -> List.of(NODES, WAYS).forEach(b -> next.accept(OsmBlockSource.Block.of(b)));
     Path out = tmpDir.resolve("search.pmtiles");
     SearchArchive.run(Arguments.of("cities", cities, "admin1", admin1, "output", out, "tmpdir", tmpDir.resolve("tmp")),
@@ -142,5 +156,24 @@ class SearchArchiveFixtureTest {
     }
     assertNull(byName.get("Alpha").stream()
       .filter(e -> e.kind() == Shards.PLACE && e.points().getFirst().lat5() < 6_010_000).findFirst().orElse(null));
+  }
+
+  @Test
+  void testAStreetAcrossTwoTownsIsOneEntryOfBothAndSeparateStreetsOfANameStayTwo() {
+    var bucket = archive.bucket(0);
+    var langveien = bucket.entries().stream().filter(e -> e.name().equals("Langveien")).toList();
+    assertEquals(1, langveien.size());
+    var street = langveien.getFirst();
+    assertEquals(List.of("Alpha", "Gamma"), street.labels().stream().map(l -> bucket.labels().get(l).text()).sorted()
+      .toList());
+    assertEquals(2, street.refs().size());
+    assertEquals(2, street.numbers());
+    // the names layer keeps a part a town
+    assertEquals(2, archive.names().stream().flatMap(n -> n.entries().stream())
+      .filter(e -> e.name().equals("Langveien")).count());
+    var storgata = bucket.entries().stream().filter(e -> e.name().equals("Storgata")).toList();
+    assertEquals(List.of("Alpha", "Gamma"), storgata.stream().map(e -> bucket.labels().get(e.labels().getFirst())
+      .text()).sorted().toList());
+    storgata.forEach(e -> assertEquals(1, e.labels().size()));
   }
 }
