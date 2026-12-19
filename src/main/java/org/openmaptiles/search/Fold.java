@@ -147,14 +147,17 @@ public final class Fold {
     };
   }
 
-  /** Adds a key with its runs of unspaced letters as their two-character pieces (a run of one as itself). */
+  /**
+   * Adds a key with its runs of two or more unspaced letters as their two-character pieces; a lone one stays in the
+   * text around it ("jr東"), as does the rest.
+   */
   private static void pieces(String key, Set<String> out) {
     List<String> run = new ArrayList<>();
     StringBuilder other = new StringBuilder();
     for (int i = 0; i < key.length();) {
       int c = key.codePointAt(i);
       i += Character.charCount(c);
-      if (unspaced(c)) {
+      if (unspaced(c) && (!run.isEmpty() || (i < key.length() && unspaced(key.codePointAt(i))))) {
         if (!other.isEmpty()) {
           out.add(other.toString());
           other.setLength(0);
@@ -172,9 +175,6 @@ public final class Fold {
   }
 
   private static void flush(List<String> run, Set<String> out) {
-    if (run.size() == 1) {
-      out.add(run.getFirst());
-    }
     for (int i = 0; i + 1 < run.size(); i++) {
       out.add(run.get(i) + run.get(i + 1));
     }

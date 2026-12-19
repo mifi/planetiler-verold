@@ -1,7 +1,7 @@
 # input<TAB>words(input) joined by spaces, which is nameKey(input)<TAB>the word-index keys of a name, joined by spaces, sorted
 # (UTF-16 order). The build and the app must agree on each line; see docs/search-format.md, Word index. Folding drops marks
 # (Thai and Myanmar vowel and tone signs too) and decomposes Hangul into jamo (NFD), as folded() does; runs of Han, Hiragana,
-# Katakana, Thai, Lao, Khmer and Myanmar letters are keys as their two-character pieces.
+# Katakana, Thai, Lao, Khmer and Myanmar letters are keys as their two-character pieces; a lone such letter stays in its word.
 St. Olavs gate	st olavs gate	gate olavs st stolavsgate
 St Olavs gate	st olavs gate	gate olavs st stolavsgate
 Biskop Gunnerus’ gate	biskop gunnerus gate	biskop biskopgunnerusgate gate gunnerus
@@ -39,6 +39,9 @@ Straße des 17. Juni	strasse des 17 juni	17 des juni strasse strassedes17juni
 森	森	森
 瀬田四丁目	瀬田四丁目	丁目 四丁 瀬田 田四
 JR東日本	jr東日本	jr 日本 東日
+JR東	jr東	jr東
+国道1号	国道1号	1号 国道
+北3条西4丁目	北3条西4丁目	4 丁目 北3 条西
 中央通り	中央通り	中央 央通 通り
 セーヌ通り	セーヌ通り	セー ヌ通 ーヌ 通り
 銀座4丁目	銀座4丁目	4 丁目 銀座
