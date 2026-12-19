@@ -144,6 +144,12 @@ features to layer handlers and merges the results.
 [OpenMapTilesMain](src/main/java/org/openmaptiles/OpenMapTilesMain.java) is the main driver that
 registers source data and output location.
 
+The [search](src/main/java/org/openmaptiles/search) package builds `search.pmtiles`, a static street, address, place,
+town, POI and postcode search read by range beside the tiles: name and number shards by quadtree cell, and a word index
+that finds an entry by the words of its name. It is a step of its own after the tiles
+(`org.openmaptiles.search.SearchArchive`); its format, the build's inputs and options, and how a client matches are
+in [docs/search-format.md](docs/search-format.md).
+
 ## Regenerating Code
 
 To run `Generate.java`,
